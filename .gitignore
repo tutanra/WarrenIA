@@ -8,6 +8,8 @@ __pycache__/
 .env.*
 cache/
 exports/
+portfolio/
 *.egg-info/
 dist/
 build/
+packaging/output/

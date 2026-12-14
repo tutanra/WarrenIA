@@ -119,3 +119,10 @@ def test_split_download_accepts_either_column_orientation() -> None:
     microsoft = split_download(by_field, ["MSFT"])["MSFT"]
     assert list(apple["close"]) == [1.5, 1.6]
     assert list(microsoft["volume"]) == [100, 110]
+
+
+def test_development_data_stays_in_the_project() -> None:
+    from warrenia.paths import app_root, work_root
+
+    assert work_root() == app_root()
+    assert (app_root() / "pyproject.toml").exists()

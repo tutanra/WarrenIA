@@ -2,22 +2,27 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor
+from pathlib import Path
+
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QDoubleSpinBox,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QScrollArea,
     QSplitter,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -38,9 +43,14 @@ from warrenia.domain.models import (
     ScreenRow,
 )
 from warrenia.export.writers import write_sheet
+from warrenia.dashboard.store import load_market_book
 from warrenia.paths import cache_dir, export_dir
 from warrenia.pipeline.screen import ScreenPipeline
 from warrenia.ui.formatters import money, points, price, session_label, shares
+from warrenia.ui.dashboard_page import DashboardPage
+from warrenia.ui.icons import refresh_icon
+from warrenia.ui.market_worker import MarketWorker
+from warrenia.ui.simulation_page import SimulationPage
 from warrenia.ui.theme import STYLESHEET
 
 EARNINGS_BG = QColor("#3A3324")
@@ -150,13 +160,14 @@ class ScreenWorker(QThread):
     succeeded = pyqtSignal(object)
     failed = pyqtSignal(str)
 
-    def __init__(self, criteria: ScreenCriteria) -> None:
+    def __init__(self, criteria: ScreenCriteria, destination: Path) -> None:
         super().__init__()
         self.criteria = criteria
+        self.destination = destination
 
     def run(self) -> None:
         try:
-            pipeline = ScreenPipeline(NasdaqYahooProvider(cache_dir()), export_dir())
+            pipeline = ScreenPipeline(NasdaqYahooProvider(cache_dir()), self.destination)
             result = pipeline.run(self.criteria, on_event=self.event_ready.emit)
             self.succeeded.emit(result)
         except Exception as exc:
@@ -172,6 +183,9 @@ class MainWindow(QMainWindow):
         self.rows: list[ScreenRow] = []
         self.result: ScreenResult | None = None
         self.worker: ScreenWorker | None = None
+        self._market_worker: MarketWorker | None = None
+        self._market_timer: QTimer | None = None
+        self.book = None
         self.setStyleSheet(STYLESHEET)
 
         root = QWidget()
@@ -181,20 +195,19 @@ class MainWindow(QMainWindow):
         outer.setContentsMargins(20, 16, 20, 16)
         outer.setSpacing(12)
         outer.addWidget(self._build_header())
-        outer.addWidget(self._build_criteria())
-
-        right = QSplitter(Qt.Orientation.Vertical)
-        right.addWidget(self._build_log())
-        right.addWidget(self._build_table_card())
-        right.setStretchFactor(1, 1)
-        right.setSizes([210, 520])
-
-        body = QSplitter(Qt.Orientation.Horizontal)
-        body.addWidget(self._build_phases())
-        body.addWidget(right)
-        body.setStretchFactor(1, 1)
-        body.setSizes([300, 940])
-        outer.addWidget(body, 1)
+        self.stack = QStackedWidget()
+        self.stack.setObjectName("pages")
+        self.dashboard = DashboardPage()
+        self.stack.addWidget(self.dashboard)
+        self.stack.addWidget(self._build_export_page())
+        self.simulation = SimulationPage()
+        self.stack.addWidget(self.simulation)
+        outer.addWidget(self.stack, 1)
+        self.book = load_market_book()
+        if self.book is not None:
+            self.dashboard.set_book(self.book)
+            self.simulation.apply_book(self.book)
+        self._show_page("dashboard")
         self._append_log("Listo. El cierre es la última sesión ya cerrada en Nueva York.")
 
     def _build_header(self) -> QWidget:
@@ -204,20 +217,24 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 4)
         title = QLabel("WarrenIA")
         title.setObjectName("title")
+        self.dashboard_nav = QPushButton("Dashboard")
+        self.dashboard_nav.setObjectName("nav")
+        self.dashboard_nav.clicked.connect(lambda: self._show_page("dashboard"))
+        self.export_nav = QPushButton("Exportación")
+        self.export_nav.setObjectName("nav")
+        self.export_nav.clicked.connect(lambda: self._show_page("export"))
+        self.simulation_nav = QPushButton("Simulación")
+        self.simulation_nav.setObjectName("nav")
+        self.simulation_nav.clicked.connect(lambda: self._show_page("simulation"))
         self.session = QLabel(session_label(None))
         self.session.setObjectName("subtitle")
         layout.addWidget(title)
         layout.addSpacing(18)
-        layout.addWidget(self.session)
+        layout.addWidget(self.dashboard_nav)
+        layout.addWidget(self.export_nav)
+        layout.addWidget(self.simulation_nav)
         layout.addStretch(1)
-        self.export_button = QPushButton("Exportar")
-        self.export_button.setEnabled(False)
-        self.export_button.clicked.connect(self._export_again)
-        self.run_button = QPushButton("Ejecutar")
-        self.run_button.setObjectName("primary")
-        self.run_button.clicked.connect(self._run)
-        layout.addWidget(self.export_button)
-        layout.addWidget(self.run_button)
+        layout.addWidget(self.session)
         return frame
 
     def _build_criteria(self) -> QWidget:
@@ -248,10 +265,59 @@ class MainWindow(QMainWindow):
         volume_unit.setObjectName("muted")
         layout.addWidget(volume_unit)
         layout.addStretch(1)
-        note = QLabel("Cierre ajustado")
-        note.setObjectName("muted")
-        layout.addWidget(note)
+        self.refresh_button = QPushButton()
+        self.refresh_button.setObjectName("icon")
+        self.refresh_button.setIcon(refresh_icon())
+        self.refresh_button.setFixedSize(36, 36)
+        self.refresh_button.setToolTip("Actualizar el panel y los precios de la simulación")
+        self.refresh_button.clicked.connect(self.refresh_market)
+        self.export_button = QPushButton("Exportar")
+        self.export_button.setEnabled(False)
+        self.export_button.clicked.connect(self._export_again)
+        self.run_button = QPushButton("Ejecutar")
+        self.run_button.setObjectName("primary")
+        self.run_button.clicked.connect(self._run)
+        layout.addWidget(self.refresh_button)
+        layout.addWidget(self.export_button)
+        layout.addWidget(self.run_button)
         return frame
+
+    def _build_destination(self) -> QWidget:
+        frame = QFrame()
+        frame.setObjectName("criteria")
+        layout = QHBoxLayout(frame)
+        layout.setContentsMargins(14, 10, 14, 10)
+        label = QLabel("Destino")
+        label.setObjectName("muted")
+        self.destination_edit = QLineEdit(str(export_dir()))
+        self.destination_edit.setToolTip("Carpeta donde se guardan el CSV y el Excel.")
+        self.browse_button = QPushButton("Examinar")
+        self.browse_button.clicked.connect(self._choose_destination)
+        layout.addWidget(label)
+        layout.addWidget(self.destination_edit, 1)
+        layout.addWidget(self.browse_button)
+        return frame
+
+    def _build_export_page(self) -> QWidget:
+        page = QWidget()
+        page.setObjectName("page")
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(12)
+        layout.addWidget(self._build_criteria())
+        layout.addWidget(self._build_destination())
+        right = QSplitter(Qt.Orientation.Vertical)
+        right.addWidget(self._build_log())
+        right.addWidget(self._build_table_card())
+        right.setStretchFactor(1, 1)
+        right.setSizes([210, 520])
+        body = QSplitter(Qt.Orientation.Horizontal)
+        body.addWidget(self._build_phases())
+        body.addWidget(right)
+        body.setStretchFactor(1, 1)
+        body.setSizes([300, 940])
+        layout.addWidget(body, 1)
+        return page
 
     def _build_phases(self) -> QWidget:
         column = QWidget()
@@ -340,7 +406,7 @@ class MainWindow(QMainWindow):
             card.apply(PhaseUpdate(phase=phase, status="pending"))
         self._set_busy(True)
         self._append_log("Empieza el screener.")
-        self.worker = ScreenWorker(criteria)
+        self.worker = ScreenWorker(criteria, self._destination())
         self.worker.event_ready.connect(self._on_event)
         self.worker.succeeded.connect(self._on_success)
         self.worker.failed.connect(self._on_failure)
@@ -398,8 +464,9 @@ class MainWindow(QMainWindow):
     def _export_again(self) -> None:
         if self.result is None or self.result.session_date is None:
             return
-        csv_path, xlsx_path = write_sheet(self.rows, export_dir(), self.result.session_date)
-        self._append_log(f"Exportación actualizada: {csv_path.name} y {xlsx_path.name}")
+        folder = self._destination()
+        csv_path, xlsx_path = write_sheet(self.rows, folder, self.result.session_date)
+        self._append_log(f"Exportación actualizada en {folder}: {csv_path.name} y {xlsx_path.name}")
 
     def _criteria_from_form(self) -> ScreenCriteria:
         return ScreenCriteria(
@@ -416,8 +483,67 @@ class MainWindow(QMainWindow):
         self.nasdaq_box.setEnabled(not busy)
         self.cap_input.setEnabled(not busy)
         self.volume_input.setEnabled(not busy)
+        self.destination_edit.setEnabled(not busy)
+        self.browse_button.setEnabled(not busy)
         if busy:
             self.export_button.setEnabled(False)
+
+    def _show_page(self, name: str) -> None:
+        pages = {"dashboard": 0, "export": 1, "simulation": 2}
+        self.stack.setCurrentIndex(pages[name])
+        buttons = {
+            "dashboard": self.dashboard_nav,
+            "export": self.export_nav,
+            "simulation": self.simulation_nav,
+        }
+        for key, button in buttons.items():
+            button.setProperty("active", key == name)
+            button.style().unpolish(button)
+            button.style().polish(button)
+
+    def begin_market_updates(self) -> None:
+        if self._market_timer is not None:
+            return
+        self._market_timer = QTimer(self)
+        self._market_timer.setInterval(5 * 60 * 1000)
+        self._market_timer.timeout.connect(self.refresh_market)
+        self._market_timer.start()
+        self.refresh_market()
+
+    def refresh_market(self) -> None:
+        if self._market_worker is not None and self._market_worker.isRunning():
+            return
+        self.refresh_button.setEnabled(False)
+        self.dashboard.set_status("Actualizando cotizaciones…")
+        self._market_worker = MarketWorker(list(self.simulation.portfolio.positions))
+        self._market_worker.finished_ok.connect(self._on_market)
+        self._market_worker.failed.connect(self._on_market_failed)
+        self._market_worker.finished.connect(lambda: self.refresh_button.setEnabled(True))
+        self._market_worker.start()
+
+    def _on_market(self, book: object) -> None:
+        from warrenia.dashboard.model import MarketBook
+
+        if not isinstance(book, MarketBook):
+            return
+        self.book = book
+        self.dashboard.set_book(book)
+        self.simulation.apply_book(book)
+
+    def _on_market_failed(self, message: str) -> None:
+        self.dashboard.set_status(f"No se pudieron actualizar las cotizaciones: {message}")
+
+    def _choose_destination(self) -> None:
+        current = self.destination_edit.text().strip() or str(export_dir())
+        folder = QFileDialog.getExistingDirectory(self, "Destino de la hoja", current)
+        if folder:
+            self.destination_edit.setText(folder)
+
+    def _destination(self) -> Path:
+        text = self.destination_edit.text().strip()
+        folder = Path(text) if text else export_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
 
     def _set_idle(self) -> None:
         self._set_busy(False)

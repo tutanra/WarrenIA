@@ -105,6 +105,25 @@ QPushButton#primary:disabled {
     background: #2A3A34;
     color: #8A918C;
 }
+QPushButton#nav[active="true"] {
+    background: #24382F;
+    border-color: #3D8B6E;
+    color: #F4F7F4;
+}
+QPushButton#icon {
+    padding: 6px;
+    min-width: 36px;
+    max-width: 36px;
+}
+QLineEdit {
+    background: #1C1F24;
+    border: 1px solid #3A414B;
+    border-radius: 6px;
+    padding: 6px 8px;
+}
+QStackedWidget#pages, QWidget#page {
+    background: #1C1F24;
+}
 QCheckBox {
     spacing: 8px;
     background: transparent;

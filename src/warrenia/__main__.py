@@ -14,6 +14,7 @@ def main() -> None:
     app.setStyle("Fusion")
     app.setApplicationName("WarrenIA")
     window = MainWindow()
+    window.begin_market_updates()
     window.show()
     raise SystemExit(app.exec())
 
