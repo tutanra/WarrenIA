@@ -60,6 +60,7 @@ jobs:
     needs: [windows, linux]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -67,24 +68,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
           gh release create "$GITHUB_REF_NAME" \
             artifacts/windows-installer/*.exe \
             artifacts/linux-deb/*.deb \
-            --title "WarrenIA $version" \
+            --title "WarrenIA ${GITHUB_REF_NAME#v}" \
             --verify-tag \
-            --notes "$(cat <<EOF
-Instaladores de WarrenIA $version. El repositorio es privado, así que esta release solo la ven quienes tienen acceso.
-
-## Windows x64
-Ejecuta \`WarrenIA-Setup-$version-windows-x64.exe\`. El asistente, en español, instala la aplicación para el usuario actual y crea el acceso en el escritorio y el menú Inicio.
-
-## Linux x64
-\`\`\`bash
-sudo apt install ./warrenia_${version}_amd64.deb
-\`\`\`
-Queda el comando \`warrenia\` y una entrada en el menú de aplicaciones.
-
-La caché, la simulación y las exportaciones se guardan en el perfil del usuario, no en la carpeta de instalación.
-EOF
-)"
+            --notes-file packaging/notas.txt

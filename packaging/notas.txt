@@ -1,0 +1,11 @@
+Instaladores de WarrenIA 0.1.0. El repositorio es privado, así que esta release solo la ven quienes tienen acceso.
+
+## Windows x64
+Ejecuta WarrenIA-Setup-0.1.0-windows-x64.exe. El asistente, en español, instala la aplicación para el usuario actual y crea el acceso en el escritorio y el menú Inicio.
+
+## Linux x64
+sudo apt install ./warrenia_0.1.0_amd64.deb
+
+Queda el comando warrenia y una entrada en el menú de aplicaciones.
+
+La caché, la simulación y las exportaciones se guardan en el perfil del usuario, no en la carpeta de instalación.
