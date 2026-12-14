@@ -13,8 +13,8 @@ for package in ("PyQt6", "yfinance", "curl_cffi", "certifi", "polars", "pandas",
     hiddenimports += package_hidden
 
 a = Analysis(
-    ["packaging/entry.py"],
-    pathex=["src"],
+    ["entry.py"],
+    pathex=["../src"],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,

@@ -31,7 +31,7 @@ Section: utils
 Priority: optional
 Architecture: amd64
 Maintainer: WarrenIA <tutanra@users.noreply.github.com>
-Depends: libc6, libglib2.0-0, libgl1, libegl1, libfontconfig1, libx11-6, libxcb1, libxkbcommon0, libdbus-1-3
+Depends: libc6, libglib2.0-0, libgl1, libegl1, libfontconfig1, libx11-6, libxcb1, libxcb-cursor0, libxkbcommon0, libxkbcommon-x11-0, libdbus-1-3
 Description: Utilidad de cierre para Dow Jones y Nasdaq
  Panel de mercado, simulación de compras y exportación del cierre.
 EOF
