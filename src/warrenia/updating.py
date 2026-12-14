@@ -1,0 +1,186 @@
+"""Comprueba la release privada y elige el instalador de esta plataforma."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+import requests
+
+from warrenia.paths import work_root
+
+REPO = "tutanra/WarrenIA"
+LATEST_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
+
+
+@dataclass(frozen=True)
+class RemoteAsset:
+    name: str
+    url: str
+    size: int
+
+
+@dataclass(frozen=True)
+class RemoteRelease:
+    version: str
+    assets: tuple[RemoteAsset, ...]
+
+
+@dataclass(frozen=True)
+class UpdateOffer:
+    release: RemoteRelease
+    asset: RemoteAsset
+    token: str | None
+
+
+def parse_version(text: str) -> tuple[int, ...]:
+    cleaned = text.strip().lstrip("vV")
+    numbers: list[int] = []
+    for piece in cleaned.split("."):
+        digits = ""
+        for char in piece:
+            if char.isdigit():
+                digits += char
+            else:
+                break
+        if not digits:
+            break
+        numbers.append(int(digits))
+    return tuple(numbers) or (0,)
+
+
+def is_newer(remote: str, current: str) -> bool:
+    return parse_version(remote) > parse_version(current)
+
+
+def choose_asset(assets: tuple[RemoteAsset, ...] | list[RemoteAsset], platform: str) -> RemoteAsset | None:
+    if platform == "win32":
+        matches = [asset for asset in assets if asset.name.endswith("-windows-x64.exe")]
+    else:
+        matches = [asset for asset in assets if asset.name.endswith(".AppImage")]
+    return matches[-1] if matches else None
+
+
+def release_from_payload(payload: dict) -> RemoteRelease:
+    tag = str(payload.get("tag_name") or "").lstrip("vV")
+    assets: list[RemoteAsset] = []
+    for item in payload.get("assets") or []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "")
+        url = str(item.get("url") or "")
+        if not name or not url:
+            continue
+        assets.append(RemoteAsset(name=name, url=url, size=int(item.get("size") or 0)))
+    return RemoteRelease(version=tag, assets=tuple(assets))
+
+
+def resolve_token(environment: str, file_text: str | None, command_token: str | None) -> str | None:
+    for candidate in (environment, file_text or "", command_token or ""):
+        text = candidate.strip()
+        if text:
+            return text
+    return None
+
+
+def github_token() -> str | None:
+    file_text = None
+    path = work_root() / "github_token"
+    if path.is_file():
+        file_text = path.read_text(encoding="utf-8")
+    return resolve_token(os.environ.get("WARRENIA_GITHUB_TOKEN", ""), file_text, _gh_token())
+
+
+def fetch_offer(current: str, platform: str | None = None) -> UpdateOffer | None:
+    token = github_token()
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "WarrenIA"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    response = requests.get(LATEST_URL, headers=headers, timeout=30)
+    if response.status_code in {401, 403, 404}:
+        return None
+    response.raise_for_status()
+    release = release_from_payload(response.json())
+    if not release.version or not is_newer(release.version, current):
+        return None
+    asset = choose_asset(release.assets, platform or sys.platform)
+    if asset is None:
+        return None
+    return UpdateOffer(release=release, asset=asset, token=token)
+
+
+def download_asset(offer: UpdateOffer, destination: Path, on_progress) -> None:
+    headers = {"Accept": "application/octet-stream", "User-Agent": "WarrenIA"}
+    if offer.token:
+        headers["Authorization"] = f"Bearer {offer.token}"
+    with requests.get(offer.asset.url, headers=headers, stream=True, timeout=120) as response:
+        response.raise_for_status()
+        total = int(response.headers.get("Content-Length") or offer.asset.size or 0)
+        written = 0
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with destination.open("wb") as handle:
+            for chunk in response.iter_content(chunk_size=1024 * 256):
+                if not chunk:
+                    continue
+                handle.write(chunk)
+                written += len(chunk)
+                on_progress(written, total)
+
+
+def apply_update(downloaded: Path) -> None:
+    if sys.platform == "win32":
+        _apply_windows(downloaded)
+        return
+    _apply_appimage(downloaded)
+
+
+def _apply_windows(installer: Path) -> None:
+    local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    program = Path(local) / "Programs" / "WarrenIA" / "WarrenIA.exe"
+    command = f'start "" /wait "{installer}" /VERYSILENT /NORESTART & start "" "{program}"'
+    subprocess.Popen(
+        ["cmd", "/c", command],
+        close_fds=True,
+        creationflags=0x00000008 | 0x00000200,
+    )
+
+
+def _apply_appimage(downloaded: Path) -> None:
+    current = os.environ.get("APPIMAGE", "").strip()
+    if not current:
+        raise RuntimeError("La actualización de Linux sustituye el AppImage en ejecución.")
+    target = Path(current)
+    os.chmod(downloaded, 0o755)
+    backup = target.with_name(target.name + ".bak")
+    if backup.exists():
+        backup.unlink()
+    target.rename(backup)
+    try:
+        downloaded.rename(target)
+    except OSError:
+        backup.rename(target)
+        raise
+    os.chmod(target, 0o755)
+    os.execv(str(target), [str(target)])
+
+
+def _gh_token() -> str | None:
+    if shutil.which("gh") is None:
+        return None
+    try:
+        result = subprocess.run(
+            ["gh", "auth", "token"],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip() or None

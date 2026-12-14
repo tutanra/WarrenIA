@@ -52,6 +52,8 @@ from warrenia.ui.icons import refresh_icon
 from warrenia.ui.market_worker import MarketWorker
 from warrenia.ui.simulation_page import SimulationPage
 from warrenia.ui.theme import STYLESHEET
+from warrenia.ui.updater import UpdateController
+from warrenia import __version__
 
 EARNINGS_BG = QColor("#3A3324")
 EARNINGS_FG = QColor("#F3E6C4")
@@ -209,6 +211,7 @@ class MainWindow(QMainWindow):
             self.simulation.apply_book(self.book)
         self._show_page("dashboard")
         self._append_log("Listo. El cierre es la última sesión ya cerrada en Nueva York.")
+        self.updater = UpdateController(self)
 
     def _build_header(self) -> QWidget:
         frame = QFrame()
@@ -217,6 +220,11 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 4)
         title = QLabel("WarrenIA")
         title.setObjectName("title")
+        version = QLabel(__version__)
+        version.setObjectName("subtitle")
+        self.update_button = QPushButton("Actualizar")
+        self.update_button.setObjectName("primary")
+        self.update_button.setVisible(False)
         self.dashboard_nav = QPushButton("Dashboard")
         self.dashboard_nav.setObjectName("nav")
         self.dashboard_nav.clicked.connect(lambda: self._show_page("dashboard"))
@@ -229,11 +237,13 @@ class MainWindow(QMainWindow):
         self.session = QLabel(session_label(None))
         self.session.setObjectName("subtitle")
         layout.addWidget(title)
+        layout.addWidget(version)
         layout.addSpacing(18)
         layout.addWidget(self.dashboard_nav)
         layout.addWidget(self.export_nav)
         layout.addWidget(self.simulation_nav)
         layout.addStretch(1)
+        layout.addWidget(self.update_button)
         layout.addWidget(self.session)
         return frame
 
@@ -509,6 +519,7 @@ class MainWindow(QMainWindow):
         self._market_timer.timeout.connect(self.refresh_market)
         self._market_timer.start()
         self.refresh_market()
+        self.updater.start()
 
     def refresh_market(self) -> None:
         if self._market_worker is not None and self._market_worker.isRunning():

@@ -50,11 +50,11 @@ jobs:
       - name: Empaquetar
         run: |
           python -m PyInstaller packaging/warrenia.spec --noconfirm
-          sh packaging/build_deb.sh
+          sh packaging/build_appimage.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-deb
-          path: dist/*.deb
+          name: linux-appimage
+          path: dist/*.AppImage
 
   publish:
     needs: [windows, linux]
@@ -70,7 +70,7 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" \
             artifacts/windows-installer/*.exe \
-            artifacts/linux-deb/*.deb \
+            artifacts/linux-appimage/*.AppImage \
             --title "WarrenIA ${GITHUB_REF_NAME#v}" \
             --verify-tag \
             --notes-file packaging/notas.txt
