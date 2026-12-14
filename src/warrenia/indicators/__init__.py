@@ -1,0 +1,1 @@
+"""Funciones puras de indicadores."""

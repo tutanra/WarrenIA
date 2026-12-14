@@ -1,0 +1,32 @@
+[project]
+name = "warrenia"
+version = "0.1.0"
+description = "Utilidad para exportar el screener de cierre de Dow Jones y Nasdaq"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "PyQt6>=6.7",
+    "pandas>=2.2",
+    "yfinance>=0.2.50",
+    "openpyxl>=3.1",
+    "polars>=1.0",
+    "lxml>=5",
+    "requests>=2.32",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+warrenia = "warrenia.__main__:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

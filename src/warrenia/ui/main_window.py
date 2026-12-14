@@ -1,0 +1,504 @@
+"""Ventana de WarrenIA: fases, progreso y hoja de cierre."""
+
+from __future__ import annotations
+
+from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtGui import QColor
+from PyQt6.QtWidgets import (
+    QAbstractItemView,
+    QCheckBox,
+    QDoubleSpinBox,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QMainWindow,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QScrollArea,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from warrenia.data.provider import NasdaqYahooProvider
+from warrenia.domain.models import (
+    PHASE_LABELS,
+    PHASE_ORDER,
+    LogUpdate,
+    PhaseId,
+    PhaseUpdate,
+    ProgressUpdate,
+    RowsUpdate,
+    ScreenCriteria,
+    ScreenResult,
+    ScreenRow,
+)
+from warrenia.export.writers import write_sheet
+from warrenia.paths import cache_dir, export_dir
+from warrenia.pipeline.screen import ScreenPipeline
+from warrenia.ui.formatters import money, points, price, session_label, shares
+from warrenia.ui.theme import STYLESHEET
+
+EARNINGS_BG = QColor("#3A3324")
+EARNINGS_FG = QColor("#F3E6C4")
+TEXT = QColor("#E8E6E3")
+
+HEADERS = (
+    "Símbolo",
+    "Nombre",
+    "Mercado",
+    "Sesión",
+    "Cierre",
+    "SMA 20",
+    "SMA 50",
+    "SMA 200",
+    "RSI 14",
+    "RSI 2",
+    "MACD",
+    "Señal",
+    "Histograma",
+    "ATR 14",
+    "Rango %",
+    "Volumen",
+    "Vol. medio",
+    "Vol. medio USD",
+    "RVol",
+    "Capitalización",
+    "Resultados",
+    "Fecha",
+    "Momento",
+)
+
+
+class NumberItem(QTableWidgetItem):
+    def __init__(self, text: str, value: float) -> None:
+        super().__init__(text)
+        self.setData(Qt.ItemDataRole.UserRole, value)
+        self.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+    def __lt__(self, other: QTableWidgetItem) -> bool:
+        left = self.data(Qt.ItemDataRole.UserRole)
+        right = other.data(Qt.ItemDataRole.UserRole)
+        try:
+            return float(left) < float(right)
+        except (TypeError, ValueError):
+            return str(left) < str(right)
+
+
+class PhaseCard(QFrame):
+    def __init__(self, phase: PhaseId) -> None:
+        super().__init__()
+        self.phase = phase
+        self.setObjectName("phaseCard")
+        self.setProperty("phase", "pending")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 8, 12, 8)
+        layout.setSpacing(2)
+        top = QHBoxLayout()
+        title = QLabel(PHASE_LABELS[phase])
+        title.setObjectName("phaseTitle")
+        self.status = QLabel("Pendiente")
+        self.status.setObjectName("phaseStatus")
+        self.status.setProperty("phase", "pending")
+        top.addWidget(title)
+        top.addStretch(1)
+        top.addWidget(self.status)
+        self.summary = QLabel("—")
+        self.summary.setObjectName("phaseDetail")
+        self.summary.setWordWrap(True)
+        layout.addLayout(top)
+        layout.addWidget(self.summary)
+
+    def apply(self, update: PhaseUpdate) -> None:
+        labels = {
+            "pending": "Pendiente",
+            "running": "En curso",
+            "done": "Listo",
+            "error": "Error",
+        }
+        self.setProperty("phase", update.status)
+        self.status.setProperty("phase", update.status)
+        self.status.setText(labels.get(update.status, update.status))
+        self._refresh(self)
+        self._refresh(self.status)
+        if update.status == "pending":
+            self.summary.setText("—")
+            return
+        parts: list[str] = []
+        if update.entered is not None and update.kept is not None:
+            parts.append(f"{update.entered:,} → {update.kept:,}")
+        elif update.entered is not None:
+            parts.append(f"{update.entered:,}")
+        if update.detail:
+            parts.append(update.detail)
+        if update.elapsed_s is not None:
+            parts.append(f"{update.elapsed_s:.1f} s")
+        self.summary.setText(" · ".join(parts) if parts else "—")
+
+    @staticmethod
+    def _refresh(widget: QWidget) -> None:
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
+
+
+class ScreenWorker(QThread):
+    event_ready = pyqtSignal(object)
+    succeeded = pyqtSignal(object)
+    failed = pyqtSignal(str)
+
+    def __init__(self, criteria: ScreenCriteria) -> None:
+        super().__init__()
+        self.criteria = criteria
+
+    def run(self) -> None:
+        try:
+            pipeline = ScreenPipeline(NasdaqYahooProvider(cache_dir()), export_dir())
+            result = pipeline.run(self.criteria, on_event=self.event_ready.emit)
+            self.succeeded.emit(result)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class MainWindow(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("WarrenIA")
+        self.resize(1280, 840)
+        self.setMinimumSize(1100, 720)
+        self.rows: list[ScreenRow] = []
+        self.result: ScreenResult | None = None
+        self.worker: ScreenWorker | None = None
+        self.setStyleSheet(STYLESHEET)
+
+        root = QWidget()
+        root.setObjectName("root")
+        self.setCentralWidget(root)
+        outer = QVBoxLayout(root)
+        outer.setContentsMargins(20, 16, 20, 16)
+        outer.setSpacing(12)
+        outer.addWidget(self._build_header())
+        outer.addWidget(self._build_criteria())
+
+        right = QSplitter(Qt.Orientation.Vertical)
+        right.addWidget(self._build_log())
+        right.addWidget(self._build_table_card())
+        right.setStretchFactor(1, 1)
+        right.setSizes([210, 520])
+
+        body = QSplitter(Qt.Orientation.Horizontal)
+        body.addWidget(self._build_phases())
+        body.addWidget(right)
+        body.setStretchFactor(1, 1)
+        body.setSizes([300, 940])
+        outer.addWidget(body, 1)
+        self._append_log("Listo. El cierre es la última sesión ya cerrada en Nueva York.")
+
+    def _build_header(self) -> QWidget:
+        frame = QFrame()
+        frame.setObjectName("header")
+        layout = QHBoxLayout(frame)
+        layout.setContentsMargins(0, 0, 0, 4)
+        title = QLabel("WarrenIA")
+        title.setObjectName("title")
+        self.session = QLabel(session_label(None))
+        self.session.setObjectName("subtitle")
+        layout.addWidget(title)
+        layout.addSpacing(18)
+        layout.addWidget(self.session)
+        layout.addStretch(1)
+        self.export_button = QPushButton("Exportar")
+        self.export_button.setEnabled(False)
+        self.export_button.clicked.connect(self._export_again)
+        self.run_button = QPushButton("Ejecutar")
+        self.run_button.setObjectName("primary")
+        self.run_button.clicked.connect(self._run)
+        layout.addWidget(self.export_button)
+        layout.addWidget(self.run_button)
+        return frame
+
+    def _build_criteria(self) -> QWidget:
+        frame = QFrame()
+        frame.setObjectName("criteria")
+        layout = QHBoxLayout(frame)
+        layout.setContentsMargins(14, 10, 14, 10)
+        self.dow_box = QCheckBox("Dow Jones")
+        self.dow_box.setChecked(True)
+        self.nasdaq_box = QCheckBox("Nasdaq")
+        self.nasdaq_box.setChecked(True)
+        layout.addWidget(self.dow_box)
+        layout.addWidget(self.nasdaq_box)
+        layout.addSpacing(12)
+        layout.addWidget(self._field_label("Capitalización mínima"))
+        self.cap_input = self._spin(2000, 100, 5_000_000)
+        self.cap_input.setToolTip("Millones de dólares. El valor inicial equivale a 2.000 millones.")
+        layout.addWidget(self.cap_input)
+        unit = QLabel("millones USD")
+        unit.setObjectName("muted")
+        layout.addWidget(unit)
+        layout.addSpacing(12)
+        layout.addWidget(self._field_label("Volumen medio 20 sesiones"))
+        self.volume_input = self._spin(1_000_000, 100_000, 100_000_000_000)
+        self.volume_input.setToolTip("Dólares negociados de media en las últimas 20 sesiones.")
+        layout.addWidget(self.volume_input)
+        volume_unit = QLabel("USD")
+        volume_unit.setObjectName("muted")
+        layout.addWidget(volume_unit)
+        layout.addStretch(1)
+        note = QLabel("Cierre ajustado")
+        note.setObjectName("muted")
+        layout.addWidget(note)
+        return frame
+
+    def _build_phases(self) -> QWidget:
+        column = QWidget()
+        layout = QVBoxLayout(column)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        self.cards: dict[PhaseId, PhaseCard] = {}
+        for phase in PHASE_ORDER:
+            card = PhaseCard(phase)
+            self.cards[phase] = card
+            layout.addWidget(card)
+        layout.addStretch(1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(column)
+        scroll.setMinimumWidth(280)
+        return scroll
+
+    def _build_log(self) -> QWidget:
+        card = QFrame()
+        card.setObjectName("logCard")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(8)
+        self.progress_label = QLabel("Sin ejecución")
+        self.progress_label.setObjectName("subtitle")
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(8)
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMaximumBlockCount(400)
+        layout.addWidget(self.progress_label)
+        layout.addWidget(self.progress)
+        layout.addWidget(self.log, 1)
+        return card
+
+    def _build_table_card(self) -> QWidget:
+        card = QFrame()
+        card.setObjectName("tableCard")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(8, 8, 8, 8)
+        self.table = QTableWidget(0, len(HEADERS))
+        self.table.setHorizontalHeaderLabels(HEADERS)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
+        self.table.setWordWrap(False)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        header.setStretchLastSection(False)
+        header.setSortIndicatorShown(False)
+        header.sectionClicked.connect(self._toggle_sort)
+        self._sort_direction: dict[int, Qt.SortOrder] = {}
+        self.table.setColumnWidth(0, 84)
+        self.table.setColumnWidth(1, 240)
+        self.table.setColumnWidth(2, 150)
+        for index in range(3, len(HEADERS)):
+            self.table.setColumnWidth(index, 110)
+        layout.addWidget(self.table)
+        return card
+
+    def _run(self) -> None:
+        if self.worker is not None and self.worker.isRunning():
+            return
+        criteria = self._criteria_from_form()
+        if not criteria.include_dow and not criteria.include_nasdaq:
+            self._append_log("Elige Dow Jones, Nasdaq o ambos.")
+            return
+        self.rows = []
+        self.result = None
+        self.table.setSortingEnabled(False)
+        self.table.setRowCount(0)
+        self.export_button.setEnabled(False)
+        self.session.setText(session_label(None))
+        self.progress.setValue(0)
+        self.progress_label.setText("Preparando el universo")
+        for phase, card in self.cards.items():
+            card.apply(PhaseUpdate(phase=phase, status="pending"))
+        self._set_busy(True)
+        self._append_log("Empieza el screener.")
+        self.worker = ScreenWorker(criteria)
+        self.worker.event_ready.connect(self._on_event)
+        self.worker.succeeded.connect(self._on_success)
+        self.worker.failed.connect(self._on_failure)
+        self.worker.finished.connect(self._set_idle)
+        self.worker.start()
+
+    def _on_event(self, event: object) -> None:
+        if isinstance(event, PhaseUpdate):
+            self.cards[event.phase].apply(event)
+            return
+        if isinstance(event, ProgressUpdate):
+            if event.total <= 0:
+                self.progress.setValue(0)
+            else:
+                self.progress.setValue(int(event.completed / event.total * 100))
+            self.progress_label.setText(event.detail or "Descargando histórico")
+            return
+        if isinstance(event, LogUpdate):
+            self._append_log(event.message)
+            return
+        if isinstance(event, RowsUpdate):
+            if event.replace:
+                self.rows = list(event.rows)
+                self._fill_table(self.rows)
+            else:
+                self.rows.extend(event.rows)
+                self._append_rows(event.rows)
+
+    def _on_success(self, result: object) -> None:
+        if not isinstance(result, ScreenResult):
+            return
+        self.result = result
+        self.rows = list(result.rows)
+        self.session.setText(session_label(result.session_date))
+        self.progress.setValue(100)
+        self.progress_label.setText(f"{len(result.rows)} valores en la hoja")
+        self.export_button.setEnabled(bool(result.rows))
+
+    def _on_failure(self, _message: str) -> None:
+        self.progress_label.setText("Interrumpido")
+
+    def _toggle_sort(self, column: int) -> None:
+        previous = self._sort_direction.get(column)
+        order = (
+            Qt.SortOrder.DescendingOrder
+            if previous == Qt.SortOrder.AscendingOrder
+            else Qt.SortOrder.AscendingOrder
+        )
+        self._sort_direction = {column: order}
+        self.table.sortItems(column, order)
+        header = self.table.horizontalHeader()
+        header.setSortIndicator(column, order)
+        header.setSortIndicatorShown(True)
+
+    def _export_again(self) -> None:
+        if self.result is None or self.result.session_date is None:
+            return
+        csv_path, xlsx_path = write_sheet(self.rows, export_dir(), self.result.session_date)
+        self._append_log(f"Exportación actualizada: {csv_path.name} y {xlsx_path.name}")
+
+    def _criteria_from_form(self) -> ScreenCriteria:
+        return ScreenCriteria(
+            include_dow=self.dow_box.isChecked(),
+            include_nasdaq=self.nasdaq_box.isChecked(),
+            min_market_cap=float(self.cap_input.value()) * 1_000_000,
+            min_avg_dollar_volume=float(self.volume_input.value()),
+        )
+
+    def _set_busy(self, busy: bool) -> None:
+        self.run_button.setEnabled(not busy)
+        self.run_button.setText("Ejecutando…" if busy else "Ejecutar")
+        self.dow_box.setEnabled(not busy)
+        self.nasdaq_box.setEnabled(not busy)
+        self.cap_input.setEnabled(not busy)
+        self.volume_input.setEnabled(not busy)
+        if busy:
+            self.export_button.setEnabled(False)
+
+    def _set_idle(self) -> None:
+        self._set_busy(False)
+        self.export_button.setEnabled(bool(self.rows))
+
+    def _fill_table(self, rows: list[ScreenRow]) -> None:
+        sorting = self.table.isSortingEnabled()
+        self.table.setSortingEnabled(False)
+        self.table.setRowCount(0)
+        self._append_rows(rows)
+        self.table.setSortingEnabled(sorting)
+
+    def _append_rows(self, rows: list[ScreenRow]) -> None:
+        if not rows:
+            return
+        start = self.table.rowCount()
+        self.table.setRowCount(start + len(rows))
+        for offset, row in enumerate(rows):
+            for column, (text, value, numeric) in enumerate(self._cells(row)):
+                item: QTableWidgetItem
+                if numeric:
+                    item = NumberItem(text, float(value))
+                else:
+                    item = QTableWidgetItem(text)
+                    item.setData(Qt.ItemDataRole.UserRole, value)
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                if row.earnings_within_7d:
+                    item.setBackground(EARNINGS_BG)
+                    item.setForeground(EARNINGS_FG)
+                else:
+                    item.setForeground(TEXT)
+                self.table.setItem(start + offset, column, item)
+
+    def _append_log(self, message: str) -> None:
+        from datetime import datetime
+
+        stamp = datetime.now().strftime("%H:%M:%S")
+        self.log.appendPlainText(f"{stamp}  {message}")
+
+    @staticmethod
+    def _cells(row: ScreenRow) -> list[tuple[str, object, bool]]:
+        earnings = "Sí" if row.earnings_within_7d else "No"
+        earnings_date = "—" if row.earnings_date is None else row.earnings_date.isoformat()
+        return [
+            (row.symbol, row.symbol, False),
+            (row.name, row.name, False),
+            (row.market, row.market, False),
+            (row.session_date.isoformat(), row.session_date.isoformat(), False),
+            (price(row.close), row.close, True),
+            (price(row.sma_20), row.sma_20, True),
+            (price(row.sma_50), row.sma_50, True),
+            (price(row.sma_200), row.sma_200, True),
+            (points(row.rsi_14), row.rsi_14, True),
+            (points(row.rsi_2), row.rsi_2, True),
+            (points(row.macd, 4), row.macd, True),
+            (points(row.macd_signal, 4), row.macd_signal, True),
+            (points(row.macd_histogram, 4), row.macd_histogram, True),
+            (points(row.atr_14, 4), row.atr_14, True),
+            (points(row.daily_range_pct), row.daily_range_pct, True),
+            (shares(row.volume), row.volume, True),
+            (shares(row.avg_volume_20), row.avg_volume_20, True),
+            (money(row.avg_dollar_volume_20), row.avg_dollar_volume_20, True),
+            (points(row.relative_volume), row.relative_volume, True),
+            (money(row.market_cap), row.market_cap, True),
+            (earnings, 1 if row.earnings_within_7d else 0, False),
+            (earnings_date, earnings_date, False),
+            (row.earnings_timing or "—", row.earnings_timing, False),
+        ]
+
+    @staticmethod
+    def _field_label(text: str) -> QLabel:
+        label = QLabel(text)
+        label.setObjectName("muted")
+        return label
+
+    @staticmethod
+    def _spin(value: float, step: float, maximum: float) -> QDoubleSpinBox:
+        box = QDoubleSpinBox()
+        box.setRange(0, maximum)
+        box.setDecimals(0)
+        box.setSingleStep(step)
+        box.setValue(value)
+        box.setGroupSeparatorShown(True)
+        return box
