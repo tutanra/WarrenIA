@@ -1,73 +1,386 @@
-"""Aspecto de la ventana."""
+"""Temas de la ventana. El aspecto activo se aplica con una hoja de estilo."""
 
-STYLESHEET = """
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Palette:
+    id: str
+    name: str
+    kind: str
+    window: str
+    card: str
+    raised: str
+    text: str
+    muted: str
+    line: str
+    accent: str
+    accent_hover: str
+    accent_soft: str
+    accent_text: str
+    gain: str
+    loss: str
+    gain_soft: str
+    loss_soft: str
+    input: str
+    selection: str
+    selection_text: str
+    earnings_bg: str
+    earnings_fg: str
+    disabled: str
+    guide: str
+    flat: str
+
+
+def _dark(**kwargs: str) -> Palette:
+    return Palette(kind="Oscuro", **kwargs)  # type: ignore[arg-type]
+
+
+def _light(**kwargs: str) -> Palette:
+    return Palette(kind="Claro", **kwargs)  # type: ignore[arg-type]
+
+
+THEMES: tuple[Palette, ...] = (
+    _dark(
+        id="grafito",
+        name="Grafito",
+        window="#1C1F24",
+        card="#22262C",
+        raised="#262A31",
+        text="#E8E6E3",
+        muted="#A7A29A",
+        line="#343A44",
+        accent="#3D8B6E",
+        accent_hover="#4EA384",
+        accent_soft="#24382F",
+        accent_text="#F4F7F4",
+        gain="#8FCBB3",
+        loss="#E0A090",
+        gain_soft="#1C2823",
+        loss_soft="#2A2220",
+        input="#1C1F24",
+        selection="#2C4A3E",
+        selection_text="#F4F1EA",
+        earnings_bg="#3A3324",
+        earnings_fg="#F3E6C4",
+        disabled="#6E6A64",
+        guide="#6E7A74",
+        flat="#3A414B",
+    ),
+    _dark(
+        id="medianoche",
+        name="Medianoche",
+        window="#1E1E1E",
+        card="#252526",
+        raised="#2D2D30",
+        text="#D4D4D4",
+        muted="#9D9D9D",
+        line="#3C3C3C",
+        accent="#007ACC",
+        accent_hover="#1C8AD6",
+        accent_soft="#04395E",
+        accent_text="#FFFFFF",
+        gain="#6FCF97",
+        loss="#F08A7A",
+        gain_soft="#1A2A22",
+        loss_soft="#2A1E1C",
+        input="#1E1E1E",
+        selection="#094771",
+        selection_text="#FFFFFF",
+        earnings_bg="#3A3424",
+        earnings_fg="#F3E6C4",
+        disabled="#6E6E6E",
+        guide="#6E6E6E",
+        flat="#3C3C3C",
+    ),
+    _dark(
+        id="nord",
+        name="Nord",
+        window="#2E3440",
+        card="#3B4252",
+        raised="#434C5E",
+        text="#ECEFF4",
+        muted="#A7B1C2",
+        line="#4C566A",
+        accent="#88C0D0",
+        accent_hover="#8FBCBB",
+        accent_soft="#3B4A54",
+        accent_text="#2E3440",
+        gain="#A3BE8C",
+        loss="#BF616A",
+        gain_soft="#333C3A",
+        loss_soft="#3C3438",
+        input="#2E3440",
+        selection="#434C5E",
+        selection_text="#ECEFF4",
+        earnings_bg="#433E34",
+        earnings_fg="#EBCB8B",
+        disabled="#6B7384",
+        guide="#7B88A1",
+        flat="#4C566A",
+    ),
+    _dark(
+        id="dracula",
+        name="Drácula",
+        window="#282A36",
+        card="#343746",
+        raised="#44475A",
+        text="#F8F8F2",
+        muted="#9A9CB3",
+        line="#44475A",
+        accent="#BD93F9",
+        accent_hover="#CBA6FC",
+        accent_soft="#3D3456",
+        accent_text="#282A36",
+        gain="#69E3A0",
+        loss="#FF8B8B",
+        gain_soft="#24362E",
+        loss_soft="#3A2A32",
+        input="#282A36",
+        selection="#44475A",
+        selection_text="#F8F8F2",
+        earnings_bg="#3E3A2A",
+        earnings_fg="#F1FA8C",
+        disabled="#6272A4",
+        guide="#6272A4",
+        flat="#44475A",
+    ),
+    _light(
+        id="papel",
+        name="Papel",
+        window="#F6F8FA",
+        card="#FFFFFF",
+        raised="#F0F3F6",
+        text="#1F2328",
+        muted="#656D76",
+        line="#D0D7DE",
+        accent="#0969DA",
+        accent_hover="#0860C7",
+        accent_soft="#DDF4FF",
+        accent_text="#FFFFFF",
+        gain="#1A7F37",
+        loss="#CF222E",
+        gain_soft="#DAFBE1",
+        loss_soft="#FFEBE9",
+        input="#FFFFFF",
+        selection="#B6E3FF",
+        selection_text="#1F2328",
+        earnings_bg="#FFF8C5",
+        earnings_fg="#6F4E00",
+        disabled="#8C959F",
+        guide="#8C959F",
+        flat="#D0D7DE",
+    ),
+    _light(
+        id="nieve",
+        name="Nieve",
+        window="#F4F7FB",
+        card="#FFFFFF",
+        raised="#E8EEF6",
+        text="#1B2430",
+        muted="#5E6B7A",
+        line="#D5DEE9",
+        accent="#2563EB",
+        accent_hover="#1D4ED8",
+        accent_soft="#DBEAFE",
+        accent_text="#FFFFFF",
+        gain="#15803D",
+        loss="#B91C1C",
+        gain_soft="#DCFCE7",
+        loss_soft="#FEE2E2",
+        input="#FFFFFF",
+        selection="#DBEAFE",
+        selection_text="#1B2430",
+        earnings_bg="#FEF3C7",
+        earnings_fg="#92400E",
+        disabled="#94A3B8",
+        guide="#94A3B8",
+        flat="#D5DEE9",
+    ),
+    _light(
+        id="solar",
+        name="Solar",
+        window="#FDF6E3",
+        card="#FFFBF0",
+        raised="#EEE8D5",
+        text="#586E75",
+        muted="#839496",
+        line="#D6CDB8",
+        accent="#268BD2",
+        accent_hover="#1A7BB8",
+        accent_soft="#E4E0C8",
+        accent_text="#FDF6E3",
+        gain="#859900",
+        loss="#DC322F",
+        gain_soft="#E7E8C8",
+        loss_soft="#F6D6D0",
+        input="#FFFBF0",
+        selection="#EEE8D5",
+        selection_text="#586E75",
+        earnings_bg="#F7E7C2",
+        earnings_fg="#6C5840",
+        disabled="#93A1A1",
+        guide="#93A1A1",
+        flat="#D6CDB8",
+    ),
+    _light(
+        id="lino",
+        name="Lino",
+        window="#F7F4EF",
+        card="#FFFCF8",
+        raised="#EFEAE3",
+        text="#2C2825",
+        muted="#6F675F",
+        line="#E0D8CE",
+        accent="#2F7D57",
+        accent_hover="#27694A",
+        accent_soft="#E5F2EB",
+        accent_text="#F7F4EF",
+        gain="#1F7A4D",
+        loss="#B42318",
+        gain_soft="#E5F2EB",
+        loss_soft="#F8E4E1",
+        input="#FFFCF8",
+        selection="#E5F2EB",
+        selection_text="#2C2825",
+        earnings_bg="#F6E7C1",
+        earnings_fg="#6F4E00",
+        disabled="#A3988C",
+        guide="#A3988C",
+        flat="#E0D8CE",
+    ),
+)
+
+_COLOR_FIELDS = (
+    "window",
+    "card",
+    "raised",
+    "text",
+    "muted",
+    "line",
+    "accent",
+    "accent_hover",
+    "accent_soft",
+    "accent_text",
+    "gain",
+    "loss",
+    "gain_soft",
+    "loss_soft",
+    "input",
+    "selection",
+    "selection_text",
+    "earnings_bg",
+    "earnings_fg",
+    "disabled",
+    "guide",
+    "flat",
+)
+
+_current: Palette | None = None
+
+
+def theme_by_id(theme_id: str) -> Palette:
+    for theme in THEMES:
+        if theme.id == theme_id:
+            return theme
+    return THEMES[0]
+
+
+def use_palette(palette: Palette) -> None:
+    global _current
+    _current = palette
+
+
+def current_palette() -> Palette:
+    return _current if _current is not None else THEMES[0]
+
+
+def stylesheet(palette: Palette) -> str:
+    css = _TEMPLATE
+    for key in sorted(_COLOR_FIELDS, key=len, reverse=True):
+        css = css.replace("{" + key + "}", getattr(palette, key))
+    return css
+
+
+_TEMPLATE = """
 QWidget {
-    color: #E8E6E3;
+    color: {text};
     font-family: "Segoe UI";
     font-size: 13px;
 }
 QMainWindow, QWidget#root {
-    background: #1C1F24;
+    background: {window};
 }
 QFrame#header {
-    background: #1C1F24;
-    border-bottom: 1px solid #343A44;
+    background: {window};
+    border-bottom: 1px solid {line};
 }
-QFrame#criteria {
-    background: #22262C;
-    border: 1px solid #343A44;
+QFrame#criteria, QFrame#clockStrip {
+    background: {card};
+    border: 1px solid {line};
     border-radius: 10px;
 }
 QFrame#phaseCard {
-    background: #262A31;
-    border: 1px solid #343A44;
+    background: {raised};
+    border: 1px solid {line};
     border-radius: 10px;
 }
 QFrame#phaseCard[phase="running"] {
-    border-color: #3D8B6E;
+    border-color: {accent};
 }
 QFrame#phaseCard[phase="done"] {
-    border-color: #2C5A48;
+    border-color: {accent};
 }
 QFrame#phaseCard[phase="error"] {
-    border-color: #C46B5A;
+    border-color: {loss};
 }
-QFrame#logCard, QFrame#tableCard {
-    background: #22262C;
-    border: 1px solid #343A44;
+QFrame#logCard, QFrame#tableCard, QFrame#courseCard, QFrame#detailCard, QFrame#themeCard {
+    background: {card};
+    border: 1px solid {line};
     border-radius: 10px;
 }
+QFrame#courseCard[tone="gain"] {
+    background: {gain_soft};
+}
+QFrame#courseCard[tone="loss"] {
+    background: {loss_soft};
+}
+QFrame#courseCard[selected="true"], QFrame#themeCard[selected="true"] {
+    border: 2px solid {accent};
+}
 QLabel#title {
-    font-size: 22px;
+    font-size: 18px;
     font-weight: 600;
     background: transparent;
 }
 QLabel#subtitle, QLabel#muted, QLabel#phaseDetail, QLabel#phaseTime {
-    color: #A7A29A;
+    color: {muted};
     background: transparent;
 }
 QLabel#phaseTitle {
     font-weight: 600;
     background: transparent;
 }
-QLabel#phaseStatus[phase="running"] { color: #8FCBB3; background: transparent; }
-QLabel#phaseStatus[phase="done"] { color: #8FCBB3; background: transparent; }
-QLabel#phaseStatus[phase="error"] { color: #E0A090; background: transparent; }
-QLabel#phaseStatus[phase="pending"] { color: #A7A29A; background: transparent; }
+QLabel#phaseStatus[phase="running"] { color: {gain}; background: transparent; }
+QLabel#phaseStatus[phase="done"] { color: {gain}; background: transparent; }
+QLabel#phaseStatus[phase="error"] { color: {loss}; background: transparent; }
+QLabel#phaseStatus[phase="pending"] { color: {muted}; background: transparent; }
 QLabel#phaseCounts {
     font-size: 15px;
     font-weight: 600;
     background: transparent;
 }
 QPlainTextEdit {
-    background: #1C1F24;
+    background: {window};
     border: none;
-    color: #D9D4CC;
+    color: {text};
     font-family: Consolas, "Cascadia Mono", monospace;
     font-size: 12px;
 }
 QProgressBar {
-    background: #1C1F24;
+    background: {window};
     border: none;
     border-radius: 4px;
     height: 8px;
@@ -75,54 +388,59 @@ QProgressBar {
     color: transparent;
 }
 QProgressBar::chunk {
-    background: #3D8B6E;
+    background: {accent};
     border-radius: 4px;
 }
 QPushButton {
     background: transparent;
-    border: 1px solid #4A5560;
+    border: 1px solid {line};
     border-radius: 8px;
-    padding: 8px 16px;
+    padding: 6px 12px;
     font-weight: 600;
+    color: {text};
 }
 QPushButton:hover {
-    border-color: #8FCBB3;
-    color: #F4F1EA;
+    border-color: {accent};
 }
 QPushButton:disabled {
-    color: #6E6A64;
-    border-color: #343A44;
+    color: {disabled};
+    border-color: {line};
 }
 QPushButton#primary {
-    background: #3D8B6E;
+    background: {accent};
     border: none;
-    color: #F4F7F4;
+    color: {accent_text};
 }
 QPushButton#primary:hover {
-    background: #4EA384;
+    background: {accent_hover};
 }
 QPushButton#primary:disabled {
-    background: #2A3A34;
-    color: #8A918C;
+    background: {raised};
+    color: {muted};
+}
+QPushButton#nav {
+    padding: 4px 8px;
 }
 QPushButton#nav[active="true"] {
-    background: #24382F;
-    border-color: #3D8B6E;
-    color: #F4F7F4;
+    background: {accent_soft};
+    border-color: {accent};
+    color: {text};
 }
 QPushButton#icon {
     padding: 6px;
     min-width: 36px;
     max-width: 36px;
 }
-QLineEdit {
-    background: #1C1F24;
-    border: 1px solid #3A414B;
+QLineEdit, QDateEdit, QTimeEdit, QDoubleSpinBox {
+    background: {input};
+    border: 1px solid {line};
     border-radius: 6px;
-    padding: 6px 8px;
+    padding: 4px 8px;
+    color: {text};
+    min-height: 24px;
 }
 QStackedWidget#pages, QWidget#page {
-    background: #1C1F24;
+    background: {window};
 }
 QCheckBox {
     spacing: 8px;
@@ -131,44 +449,37 @@ QCheckBox {
 QCheckBox::indicator {
     width: 16px;
     height: 16px;
-    border: 1px solid #6E7A74;
+    border: 1px solid {guide};
     border-radius: 4px;
-    background: #1C1F24;
+    background: {input};
 }
 QCheckBox::indicator:checked {
-    background: #3D8B6E;
-    border-color: #3D8B6E;
-}
-QDoubleSpinBox {
-    background: #1C1F24;
-    border: 1px solid #3A414B;
-    border-radius: 6px;
-    padding: 4px 8px;
-    min-width: 120px;
+    background: {accent};
+    border-color: {accent};
 }
 QTableWidget {
-    background: #1C1F24;
-    alternate-background-color: #22262C;
-    gridline-color: #2E343D;
+    background: {window};
+    alternate-background-color: {card};
+    gridline-color: {line};
     border: none;
-    selection-background-color: #2C4A3E;
-    selection-color: #F4F1EA;
+    selection-background-color: {selection};
+    selection-color: {selection_text};
 }
 QHeaderView::section {
-    background: #262A31;
-    color: #A7A29A;
+    background: {raised};
+    color: {muted};
     border: none;
-    border-bottom: 1px solid #343A44;
+    border-bottom: 1px solid {line};
     padding: 8px 6px;
     font-weight: 600;
 }
 QScrollBar:vertical, QScrollBar:horizontal {
-    background: #1C1F24;
+    background: {window};
     border: none;
     margin: 0;
 }
 QScrollBar::handle:vertical, QScrollBar::handle:horizontal {
-    background: #3A414B;
+    background: {flat};
     border-radius: 4px;
     min-height: 24px;
     min-width: 24px;
@@ -178,10 +489,20 @@ QScrollBar::add-line, QScrollBar::sub-line {
     height: 0;
 }
 QSplitter::handle {
-    background: #1C1F24;
+    background: {window};
 }
 QScrollArea, QScrollArea > QWidget > QWidget {
     background: transparent;
     border: none;
+}
+QCalendarWidget QWidget {
+    background: {card};
+    color: {text};
+}
+QCalendarWidget QAbstractItemView:enabled {
+    background: {card};
+    color: {text};
+    selection-background-color: {accent};
+    selection-color: {accent_text};
 }
 """

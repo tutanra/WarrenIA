@@ -28,6 +28,18 @@ class MarketQuote:
             markets=self.markets | frozenset({market}),
         )
 
+    def with_live(self, live: MarketQuote) -> MarketQuote:
+        """Precio y variación de la cotización en vivo, conservando el mercado y la capitalización."""
+        name = self.name if self.name.strip() and self.name.upper() != self.symbol else live.name
+        return MarketQuote(
+            symbol=self.symbol,
+            name=name,
+            price=live.price,
+            change_pct=live.change_pct,
+            market_cap=self.market_cap or live.market_cap,
+            markets=self.markets | live.markets,
+        )
+
 
 @dataclass(frozen=True)
 class MarketBook:
@@ -124,8 +136,11 @@ def assemble_book(
         if extra is not None:
             quotes[symbol] = extra.with_market("dow")
     for symbol, extra in supplements.items():
-        if symbol not in quotes:
+        current = quotes.get(symbol)
+        if current is None:
             quotes[symbol] = extra
+            continue
+        quotes[symbol] = current.with_live(extra)
     return MarketBook(updated_at=updated_at, quotes=quotes)
 
 

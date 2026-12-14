@@ -1,14 +1,21 @@
-Instaladores de WarrenIA 0.2.0. El repositorio es privado, así que esta release solo la ven quienes tienen acceso.
+Instaladores de WarrenIA 0.3.0. El repositorio es privado, así que esta release solo la ven quienes tienen acceso.
 
 Al abrir la aplicación, si hay una versión más nueva, propone instalarla y vuelve a abrirse sola.
 
+## Novedades
+- La simulación muestra el recorrido de cada compra. Al pulsar la gráfica se abre el detalle y, al pulsar otra vez, se cierra.
+- Cada gráfica indica el importe de la compra y el valor actual. La cartera usa el precio en vivo.
+- La orden pide día y hora. Si se marca «Importe de la compra», esa cifra sustituye a la aportación.
+- Configuración con temas claros y oscuros. El panel muestra la hora de Nueva York y la hora local.
+- La ventana puede hacerse más pequeña.
+
 ## Windows x64
-Ejecuta WarrenIA-Setup-0.2.0-windows-x64.exe. El asistente, en español, instala la aplicación para el usuario actual y crea el acceso en el escritorio y el menú Inicio.
+Ejecuta WarrenIA-Setup-0.3.0-windows-x64.exe. El asistente, en español, instala la aplicación para el usuario actual y crea el acceso en el escritorio y el menú Inicio.
 
 ## Linux x64
 Haz ejecutable el AppImage y ábrelo:
 
-chmod +x WarrenIA-0.2.0-x86_64.AppImage
-./WarrenIA-0.2.0-x86_64.AppImage
+chmod +x WarrenIA-0.3.0-x86_64.AppImage
+./WarrenIA-0.3.0-x86_64.AppImage
 
 La caché, la simulación y las exportaciones se guardan en el perfil del usuario. La búsqueda de actualizaciones usa la sesión de gh o un token de lectura del repositorio en el archivo github_token de esa carpeta.

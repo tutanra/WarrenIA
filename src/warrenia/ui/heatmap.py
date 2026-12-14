@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import QToolTip, QWidget
 from warrenia.dashboard.heat import heat_rgb
 from warrenia.dashboard.model import MarketQuote
 from warrenia.dashboard.treemap import TileRect, treemap
+from warrenia.ui.theme import current_palette
 
 
 class HeatMap(QWidget):
@@ -16,6 +17,7 @@ class HeatMap(QWidget):
         super().__init__()
         self._quotes: list[MarketQuote] = []
         self._hits: list[tuple[TileRect, MarketQuote]] = []
+        self._canvas = current_palette().window
         self.setMouseTracking(True)
         self.setMinimumHeight(220)
 
@@ -25,12 +27,16 @@ class HeatMap(QWidget):
         self._hits = []
         self.update()
 
+    def set_canvas(self, color: str) -> None:
+        self._canvas = color
+        self.update()
+
     def paintEvent(self, event) -> None:  # noqa: N802
         del event
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor("#1C1F24"))
+        painter.fillRect(self.rect(), QColor(self._canvas))
         if not self._quotes or self.width() < 4 or self.height() < 4:
-            painter.setPen(QColor("#A7A29A"))
+            painter.setPen(QColor(current_palette().muted))
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Sin valores")
             self._hits = []
             painter.end()

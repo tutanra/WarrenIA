@@ -2,13 +2,81 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from warrenia.domain.calendar import NY
+from warrenia.simulation.course import position_course
+from warrenia.simulation.market import quotes_as_of
 from warrenia.simulation.orders import parse_orders
 from warrenia.simulation.portfolio import Portfolio, load_portfolio, save_portfolio
 from warrenia.simulation.sheet import ImportedQuote, load_quotes
+from warrenia.simulation.when import price_as_of
+
+
+def test_position_course_appends_the_live_price_and_keeps_the_recent_path() -> None:
+    course = position_course([10, 11, 12], buy_price=10, current=12.4, limit=60)
+    assert course == [10, 11, 12, 12.4]
+    trimmed = position_course([1, 2, 3, 4], buy_price=1, current=4, limit=2)
+    assert trimmed == [3, 4]
+    assert position_course([], buy_price=20, current=18) == [20, 18]
+
+
+def test_price_before_the_close_uses_the_previous_session() -> None:
+    frame = _bars(["2026-12-10", "2026-12-11"], [10.0, 12.0])
+    morning = datetime(2026, 12, 11, 10, 30, tzinfo=NY)
+    assert price_as_of(frame, morning) == (date(2026, 12, 10), 10.0)
+    after = datetime(2026, 12, 11, 16, 5, tzinfo=NY)
+    assert price_as_of(frame, after) == (date(2026, 12, 11), 12.0)
+
+
+def test_intraday_price_matches_the_chosen_minute() -> None:
+    frame = _bars(["2026-12-11 10:25", "2026-12-11 10:30", "2026-12-11 10:35"], [1.0, 2.0, 3.0])
+    moment = datetime(2026, 12, 11, 10, 32, tzinfo=NY)
+    assert price_as_of(frame, moment) == (date(2026, 12, 11), 2.0)
+    daily = _bars(["2026-12-10", "2026-12-11"], [9.0, 8.0])
+    quote = quotes_as_of({"AAPL": daily}, moment, {"AAPL": frame})["AAPL"]
+    assert quote.close == 2.0
+    assert quote.session_date == date(2026, 12, 11)
+
+
+def test_purchase_remembers_the_clock_and_old_files_assume_the_close(tmp_path) -> None:
+    when = datetime(2026, 12, 11, 11, 30, tzinfo=ZoneInfo("Europe/Madrid"))
+    portfolio = Portfolio()
+    quote = {"AAPL": ImportedQuote("AAPL", "Apple", date(2026, 12, 11), 100)}
+    notes = portfolio.buy([("AAPL", 100)], quote, bought_at=when)
+    assert "Orden:" in notes[0]
+    assert portfolio.positions["AAPL"].buy_at == when
+    later = datetime(2026, 12, 18, 15, 0, tzinfo=ZoneInfo("Europe/Madrid"))
+    portfolio.buy([("AAPL", 50)], {"AAPL": ImportedQuote("AAPL", "Apple", date(2026, 12, 18), 110)}, bought_at=later)
+    assert portfolio.positions["AAPL"].buy_at == when
+    path = tmp_path / "posiciones.json"
+    save_portfolio(portfolio, path)
+    assert load_portfolio(path).positions["AAPL"].buy_at == when
+    legacy = tmp_path / "viejo.json"
+    legacy.write_text(
+        '{"positions":[{"symbol":"AAPL","name":"Apple","contribution":100,'
+        '"shares":1,"buy_price":100,"buy_session":"2026-12-11"}]}',
+        encoding="utf-8",
+    )
+    restored = load_portfolio(legacy).positions["AAPL"]
+    assert restored.buy_at.astimezone(NY).hour == 16
+    assert restored.buy_at.date() == date(2026, 12, 11)
+
+
+def _bars(index: list[str], closes: list[float]) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "open": closes,
+            "high": closes,
+            "low": closes,
+            "close": closes,
+            "volume": [1_000] * len(closes),
+        },
+        index=pd.to_datetime(index),
+    )
 
 
 def test_parse_one_ticker_many_tickers_and_inline_amounts() -> None:

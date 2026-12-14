@@ -78,6 +78,25 @@ def test_dow_name_missing_from_nasdaq_uses_the_supplement() -> None:
     assert "nasdaq" not in book.quotes["JPM"].markets
 
 
+def test_live_quote_replaces_the_stale_screener_price() -> None:
+    rows = [
+        {
+            "symbol": "SBLK",
+            "name": "Star Bulk Carriers Corp.",
+            "lastsale": "$27.11",
+            "pctchange": "0%",
+            "marketCap": "2000000000",
+        }
+    ]
+    live = MarketQuote("SBLK", "Star Bulk", 26.88, -0.85, 0, frozenset())
+    book = assemble_book(rows, [], {"SBLK": live}, _now())
+    quote = book.quotes["SBLK"]
+    assert quote.price == 26.88
+    assert quote.change_pct == -0.85
+    assert quote.market_cap == 2_000_000_000
+    assert quote.markets == frozenset({"nasdaq"})
+
+
 def test_cap_weighted_change_uses_the_larger_company() -> None:
     small = MarketQuote("S", "Small", 10, 10, 100, frozenset({"dow"}))
     large = MarketQuote("L", "Large", 10, -10, 300, frozenset({"dow"}))
@@ -145,6 +164,8 @@ def test_window_opens_on_the_dashboard() -> None:
     assert window.refresh_button.toolTip().startswith("Actualizar")
     assert window._market_timer is None
     assert not hasattr(window.simulation, "status_button")
+    assert "Nueva York" in window.dashboard.ny_clock.text()
+    assert "Local" in window.dashboard.local_clock.text()
     window._show_page("export")
     assert window.stack.currentIndex() == 1
     window._show_page("simulation")

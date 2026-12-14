@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSplitter,
     QStackedWidget,
     QTableWidget,
@@ -50,14 +51,12 @@ from warrenia.ui.formatters import money, points, price, session_label, shares
 from warrenia.ui.dashboard_page import DashboardPage
 from warrenia.ui.icons import refresh_icon
 from warrenia.ui.market_worker import MarketWorker
+from warrenia.ui.settings_page import SettingsPage
+from warrenia.ui.settings_store import Settings, load_settings, save_settings
 from warrenia.ui.simulation_page import SimulationPage
-from warrenia.ui.theme import STYLESHEET
+from warrenia.ui.theme import current_palette, stylesheet, theme_by_id, use_palette
 from warrenia.ui.updater import UpdateController
 from warrenia import __version__
-
-EARNINGS_BG = QColor("#3A3324")
-EARNINGS_FG = QColor("#F3E6C4")
-TEXT = QColor("#E8E6E3")
 
 HEADERS = (
     "Símbolo",
@@ -84,6 +83,18 @@ HEADERS = (
     "Fecha",
     "Momento",
 )
+
+
+class _CompactSpin(QDoubleSpinBox):
+    def minimumSizeHint(self):  # noqa: N802
+        size = super().minimumSizeHint()
+        size.setWidth(112)
+        return size
+
+    def sizeHint(self):  # noqa: N802
+        size = super().sizeHint()
+        size.setWidth(120)
+        return size
 
 
 class NumberItem(QTableWidgetItem):
@@ -181,14 +192,16 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("WarrenIA")
         self.resize(1280, 840)
-        self.setMinimumSize(1100, 720)
+        self.setMinimumSize(740, 480)
         self.rows: list[ScreenRow] = []
         self.result: ScreenResult | None = None
         self.worker: ScreenWorker | None = None
         self._market_worker: MarketWorker | None = None
         self._market_timer: QTimer | None = None
         self.book = None
-        self.setStyleSheet(STYLESHEET)
+        self.settings: Settings = load_settings()
+        use_palette(theme_by_id(self.settings.theme))
+        self.setStyleSheet(stylesheet(current_palette()))
 
         root = QWidget()
         root.setObjectName("root")
@@ -204,6 +217,10 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self._build_export_page())
         self.simulation = SimulationPage()
         self.stack.addWidget(self.simulation)
+        self.settings_page = SettingsPage()
+        self.settings_page.set_current(current_palette().id)
+        self.settings_page.chosen.connect(self._apply_theme)
+        self.stack.addWidget(self.settings_page)
         outer.addWidget(self.stack, 1)
         self.book = load_market_book()
         if self.book is not None:
@@ -216,8 +233,9 @@ class MainWindow(QMainWindow):
     def _build_header(self) -> QWidget:
         frame = QFrame()
         frame.setObjectName("header")
-        layout = QHBoxLayout(frame)
+        layout = QVBoxLayout(frame)
         layout.setContentsMargins(0, 0, 0, 4)
+        layout.setSpacing(8)
         title = QLabel("WarrenIA")
         title.setObjectName("title")
         version = QLabel(__version__)
@@ -234,50 +252,65 @@ class MainWindow(QMainWindow):
         self.simulation_nav = QPushButton("Simulación")
         self.simulation_nav.setObjectName("nav")
         self.simulation_nav.clicked.connect(lambda: self._show_page("simulation"))
+        self.settings_nav = QPushButton("Configuración")
+        self.settings_nav.setObjectName("nav")
+        self.settings_nav.clicked.connect(lambda: self._show_page("settings"))
         self.session = QLabel(session_label(None))
         self.session.setObjectName("subtitle")
-        layout.addWidget(title)
-        layout.addWidget(version)
-        layout.addSpacing(18)
-        layout.addWidget(self.dashboard_nav)
-        layout.addWidget(self.export_nav)
-        layout.addWidget(self.simulation_nav)
-        layout.addStretch(1)
-        layout.addWidget(self.update_button)
-        layout.addWidget(self.session)
+        self.session.setMinimumWidth(0)
+        self.session.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        top = QHBoxLayout()
+        top.addWidget(title)
+        top.addWidget(version)
+        top.addStretch(1)
+        top.addWidget(self.session)
+        nav = QHBoxLayout()
+        nav.addWidget(self.dashboard_nav)
+        nav.addWidget(self.export_nav)
+        nav.addWidget(self.simulation_nav)
+        nav.addWidget(self.settings_nav)
+        nav.addStretch(1)
+        nav.addWidget(self.update_button)
+        layout.addLayout(top)
+        layout.addLayout(nav)
         return frame
 
     def _build_criteria(self) -> QWidget:
         frame = QFrame()
         frame.setObjectName("criteria")
-        layout = QHBoxLayout(frame)
+        layout = QVBoxLayout(frame)
         layout.setContentsMargins(14, 10, 14, 10)
+        layout.setSpacing(8)
+        filters = QHBoxLayout()
         self.dow_box = QCheckBox("Dow Jones")
         self.dow_box.setChecked(True)
         self.nasdaq_box = QCheckBox("Nasdaq")
         self.nasdaq_box.setChecked(True)
-        layout.addWidget(self.dow_box)
-        layout.addWidget(self.nasdaq_box)
-        layout.addSpacing(12)
-        layout.addWidget(self._field_label("Capitalización mínima"))
+        filters.addWidget(self.dow_box)
+        filters.addWidget(self.nasdaq_box)
+        filters.addSpacing(8)
+        filters.addWidget(self._field_label("Cap. mínima"))
         self.cap_input = self._spin(2000, 100, 5_000_000)
-        self.cap_input.setToolTip("Millones de dólares. El valor inicial equivale a 2.000 millones.")
-        layout.addWidget(self.cap_input)
-        unit = QLabel("millones USD")
+        self.cap_input.setToolTip("Capitalización mínima, en millones de dólares. El valor inicial equivale a 2.000 millones.")
+        filters.addWidget(self.cap_input)
+        unit = QLabel("mill. USD")
         unit.setObjectName("muted")
-        layout.addWidget(unit)
-        layout.addSpacing(12)
-        layout.addWidget(self._field_label("Volumen medio 20 sesiones"))
+        filters.addWidget(unit)
+        filters.addStretch(1)
+        volume = QHBoxLayout()
+        volume.addWidget(self._field_label("Vol. medio"))
         self.volume_input = self._spin(1_000_000, 100_000, 100_000_000_000)
         self.volume_input.setToolTip("Dólares negociados de media en las últimas 20 sesiones.")
-        layout.addWidget(self.volume_input)
+        volume.addWidget(self.volume_input)
         volume_unit = QLabel("USD")
         volume_unit.setObjectName("muted")
-        layout.addWidget(volume_unit)
-        layout.addStretch(1)
+        volume.addWidget(volume_unit)
+        volume.addStretch(1)
+        actions = QHBoxLayout()
+        actions.addStretch(1)
         self.refresh_button = QPushButton()
         self.refresh_button.setObjectName("icon")
-        self.refresh_button.setIcon(refresh_icon())
+        self.refresh_button.setIcon(refresh_icon(current_palette().text))
         self.refresh_button.setFixedSize(36, 36)
         self.refresh_button.setToolTip("Actualizar el panel y los precios de la simulación")
         self.refresh_button.clicked.connect(self.refresh_market)
@@ -287,9 +320,12 @@ class MainWindow(QMainWindow):
         self.run_button = QPushButton("Ejecutar")
         self.run_button.setObjectName("primary")
         self.run_button.clicked.connect(self._run)
-        layout.addWidget(self.refresh_button)
-        layout.addWidget(self.export_button)
-        layout.addWidget(self.run_button)
+        actions.addWidget(self.refresh_button)
+        actions.addWidget(self.export_button)
+        actions.addWidget(self.run_button)
+        layout.addLayout(filters)
+        layout.addLayout(volume)
+        layout.addLayout(actions)
         return frame
 
     def _build_destination(self) -> QWidget:
@@ -344,7 +380,7 @@ class MainWindow(QMainWindow):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidget(column)
-        scroll.setMinimumWidth(280)
+        scroll.setMinimumWidth(200)
         return scroll
 
     def _build_log(self) -> QWidget:
@@ -499,12 +535,13 @@ class MainWindow(QMainWindow):
             self.export_button.setEnabled(False)
 
     def _show_page(self, name: str) -> None:
-        pages = {"dashboard": 0, "export": 1, "simulation": 2}
+        pages = {"dashboard": 0, "export": 1, "simulation": 2, "settings": 3}
         self.stack.setCurrentIndex(pages[name])
         buttons = {
             "dashboard": self.dashboard_nav,
             "export": self.export_nav,
             "simulation": self.simulation_nav,
+            "settings": self.settings_nav,
         }
         for key, button in buttons.items():
             button.setProperty("active", key == name)
@@ -521,12 +558,26 @@ class MainWindow(QMainWindow):
         self.refresh_market()
         self.updater.start()
 
+    def _apply_theme(self, theme_id: str) -> None:
+        palette = theme_by_id(theme_id)
+        use_palette(palette)
+        self.setStyleSheet(stylesheet(palette))
+        self.settings.theme = palette.id
+        save_settings(self.settings)
+        self.settings_page.set_current(palette.id)
+        self.refresh_button.setIcon(refresh_icon(palette.text))
+        self.dashboard.refresh_theme()
+        self.simulation.refresh_theme()
+        if self.rows:
+            self._fill_table(self.rows)
+
     def refresh_market(self) -> None:
         if self._market_worker is not None and self._market_worker.isRunning():
             return
         self.refresh_button.setEnabled(False)
         self.dashboard.set_status("Actualizando cotizaciones…")
-        self._market_worker = MarketWorker(list(self.simulation.portfolio.positions))
+        self._market_worker = MarketWorker(list(self.simulation.portfolio.positions), self.book)
+        self._market_worker.preview.connect(self._on_market)
         self._market_worker.finished_ok.connect(self._on_market)
         self._market_worker.failed.connect(self._on_market_failed)
         self._market_worker.finished.connect(lambda: self.refresh_button.setEnabled(True))
@@ -581,11 +632,12 @@ class MainWindow(QMainWindow):
                     item = QTableWidgetItem(text)
                     item.setData(Qt.ItemDataRole.UserRole, value)
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                palette = current_palette()
                 if row.earnings_within_7d:
-                    item.setBackground(EARNINGS_BG)
-                    item.setForeground(EARNINGS_FG)
+                    item.setBackground(QColor(palette.earnings_bg))
+                    item.setForeground(QColor(palette.earnings_fg))
                 else:
-                    item.setForeground(TEXT)
+                    item.setForeground(QColor(palette.text))
                 self.table.setItem(start + offset, column, item)
 
     def _append_log(self, message: str) -> None:
@@ -632,10 +684,12 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _spin(value: float, step: float, maximum: float) -> QDoubleSpinBox:
-        box = QDoubleSpinBox()
+        box = _CompactSpin()
         box.setRange(0, maximum)
         box.setDecimals(0)
         box.setSingleStep(step)
         box.setValue(value)
         box.setGroupSeparatorShown(True)
+        box.setMinimumWidth(108)
+        box.setMaximumWidth(132)
         return box

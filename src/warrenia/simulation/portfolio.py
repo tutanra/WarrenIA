@@ -1,13 +1,15 @@
-"""Cartera simulada: la compra queda fija al último cierre y el estado usa el precio actual."""
+"""Cartera simulada: la compra queda fija al precio de esa hora y el estado usa el precio actual."""
 
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
+from warrenia.domain.calendar import NY, SESSION_CLOSE
 from warrenia.simulation.sheet import ImportedQuote, situation_text
+from warrenia.simulation.when import order_clock
 
 
 @dataclass
@@ -18,6 +20,7 @@ class Position:
     shares: float
     buy_price: float
     buy_session: date
+    buy_at: datetime
 
     @property
     def cost(self) -> float:
@@ -32,6 +35,7 @@ class Valuation:
     shares: float
     buy_price: float
     buy_session: date
+    buy_at: datetime
     current_price: float | None
     current_session: date | None
     market_value: float | None
@@ -44,7 +48,12 @@ class Portfolio:
     def __init__(self, positions: dict[str, Position] | None = None) -> None:
         self.positions = dict(positions or {})
 
-    def buy(self, orders: list[tuple[str, float]], quotes: dict[str, ImportedQuote]) -> list[str]:
+    def buy(
+        self,
+        orders: list[tuple[str, float]],
+        quotes: dict[str, ImportedQuote],
+        bought_at: datetime | None = None,
+    ) -> list[str]:
         notes: list[str] = []
         for symbol, amount in orders:
             quote = quotes.get(symbol)
@@ -54,6 +63,8 @@ class Portfolio:
             bought = amount / quote.close
             current = self.positions.get(symbol)
             name = company_name(symbol, current.name if current else "", quote)
+            when = _aware(bought_at) or _close_of(quote.session_date)
+            clock = "" if bought_at is None else f" Orden: {order_clock(when)}."
             if current is None:
                 self.positions[symbol] = Position(
                     symbol=symbol,
@@ -62,8 +73,9 @@ class Portfolio:
                     shares=bought,
                     buy_price=quote.close,
                     buy_session=quote.session_date,
+                    buy_at=when,
                 )
-                notes.append(f"{symbol} comprado a {quote.close:.2f} USD.")
+                notes.append(f"{symbol} comprado a {quote.close:.2f} USD.{clock}")
                 continue
             contribution = current.contribution + amount
             shares = current.shares + bought
@@ -74,8 +86,9 @@ class Portfolio:
                 shares=shares,
                 buy_price=contribution / shares,
                 buy_session=current.buy_session,
+                buy_at=current.buy_at,
             )
-            notes.append(f"{symbol}: se añade aportación. Precio medio {contribution / shares:.2f} USD.")
+            notes.append(f"{symbol}: se añade aportación. Precio medio {contribution / shares:.2f} USD.{clock}")
         return notes
 
     def valuate(self, quotes: dict[str, ImportedQuote]) -> list[Valuation]:
@@ -91,6 +104,7 @@ class Portfolio:
                         shares=position.shares,
                         buy_price=position.buy_price,
                         buy_session=position.buy_session,
+                        buy_at=position.buy_at,
                         current_price=None,
                         current_session=None,
                         market_value=None,
@@ -111,6 +125,7 @@ class Portfolio:
                     shares=position.shares,
                     buy_price=position.buy_price,
                     buy_session=position.buy_session,
+                    buy_at=position.buy_at,
                     current_price=quote.close,
                     current_session=quote.session_date,
                     market_value=market_value,
@@ -132,6 +147,26 @@ class Portfolio:
         return changed
 
 
+def _close_of(session: date) -> datetime:
+    return datetime.combine(session, SESSION_CLOSE, tzinfo=NY)
+
+
+def _aware(moment: datetime | None) -> datetime | None:
+    if moment is None:
+        return None
+    if moment.tzinfo is None:
+        return moment.replace(tzinfo=NY)
+    return moment
+
+
+def _stored_clock(item: dict) -> datetime:
+    raw = item.get("buy_at")
+    if raw:
+        parsed = datetime.fromisoformat(str(raw))
+        return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=NY)
+    return _close_of(date.fromisoformat(item["buy_session"]))
+
+
 def company_name(symbol: str, stored: str, quote: ImportedQuote | None) -> str:
     for candidate in ((quote.name if quote else ""), stored):
         text = candidate.strip()
@@ -151,6 +186,7 @@ def save_portfolio(portfolio: Portfolio, path: Path) -> None:
                 "shares": position.shares,
                 "buy_price": position.buy_price,
                 "buy_session": position.buy_session.isoformat(),
+                "buy_at": position.buy_at.isoformat(),
             }
             for position in portfolio.positions.values()
         ]
@@ -171,6 +207,7 @@ def load_portfolio(path: Path) -> Portfolio:
             shares=float(item["shares"]),
             buy_price=float(item["buy_price"]),
             buy_session=date.fromisoformat(item["buy_session"]),
+            buy_at=_stored_clock(item),
         )
         positions[position.symbol] = position
     return Portfolio(positions)

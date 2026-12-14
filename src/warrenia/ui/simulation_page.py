@@ -1,75 +1,65 @@
-"""Página de simulación: la compra usa el último cierre y el estado, el precio actual."""
+"""Página de simulación: cada compra muestra su recorrido y, al pulsarla, el detalle."""
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, QThread, pyqtSignal
-from PyQt6.QtGui import QColor
+from datetime import datetime, timedelta
+
+from PyQt6.QtCore import QDate, QTime, Qt, QThread, pyqtSignal
 from PyQt6.QtWidgets import (
-    QAbstractItemView,
+    QCheckBox,
+    QDateEdit,
     QDoubleSpinBox,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QPushButton,
-    QTableWidget,
-    QTableWidgetItem,
+    QScrollArea,
+    QSizePolicy,
+    QTimeEdit,
     QVBoxLayout,
     QWidget,
 )
 
 from warrenia.dashboard.model import MarketBook, clean_company_name
+from warrenia.data.yahoo import HistoryCache
 from warrenia.domain.calendar import as_ny
-from warrenia.paths import portfolio_path
+from warrenia.paths import cache_dir, portfolio_path
+from warrenia.simulation.course import position_course
 from warrenia.simulation.market import download_purchase_quotes
 from warrenia.simulation.orders import parse_orders
 from warrenia.simulation.portfolio import Portfolio, Valuation, load_portfolio, save_portfolio
 from warrenia.simulation.sheet import ImportedQuote
-
-TEXT = QColor("#E8E6E3")
-GAIN = QColor("#8FCBB3")
-LOSS = QColor("#E0A090")
-HEADERS = (
-    "Símbolo",
-    "Nombre",
-    "Aportación",
-    "Precio compra",
-    "Títulos",
-    "Precio actual",
-    "Valor actual",
-    "Resultado",
-    "Resultado %",
-    "Sesión compra",
-    "Sesión actual",
-    "Situación",
-)
+from warrenia.simulation.when import order_clock
+from warrenia.ui.course_chart import CourseChart
+from warrenia.ui.theme import current_palette
 
 
-class _NumberItem(QTableWidgetItem):
-    def __init__(self, text: str, value: float) -> None:
-        super().__init__(text)
-        self.setData(Qt.ItemDataRole.UserRole, value)
-        self.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+class _CompactAmount(QDoubleSpinBox):
+    def minimumSizeHint(self):  # noqa: N802
+        size = super().minimumSizeHint()
+        size.setWidth(112)
+        return size
 
-    def __lt__(self, other: QTableWidgetItem) -> bool:
-        try:
-            return float(self.data(Qt.ItemDataRole.UserRole)) < float(other.data(Qt.ItemDataRole.UserRole))
-        except (TypeError, ValueError):
-            return str(self.text()) < str(other.text())
+    def sizeHint(self):  # noqa: N802
+        size = super().sizeHint()
+        size.setWidth(120)
+        return size
 
 
 class _QuoteWorker(QThread):
     finished_ok = pyqtSignal(object)
     failed = pyqtSignal(str)
 
-    def __init__(self, symbols: list[str]) -> None:
+    def __init__(self, symbols: list[str], moment: datetime) -> None:
         super().__init__()
         self.symbols = symbols
+        self.moment = moment
 
     def run(self) -> None:
         try:
-            self.finished_ok.emit(download_purchase_quotes(self.symbols))
+            self.finished_ok.emit(download_purchase_quotes(self.symbols, self.moment))
         except Exception as exc:
             self.failed.emit(str(exc))
 
@@ -82,32 +72,43 @@ class SimulationPage(QWidget):
         self._market_quotes: dict[str, ImportedQuote] = {}
         self._worker: _QuoteWorker | None = None
         self._orders: list[tuple[str, float]] = []
+        self._bought_at: datetime | None = None
+        self._rows: list[Valuation] = []
+        self._cards: list[_CourseCard] = []
+        self._selected: str | None = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
         layout.addWidget(self._build_bar())
         self.note = QLabel(
-            "Escribe uno o varios tickers y pulsa Comprar. El precio de compra es el último cierre. "
-            "El precio actual sale del panel y se renueva cada 5 minutos."
+            "Escribe los tickers, el día y la hora de la orden, y pulsa Comprar. "
+            "El precio es el de esa hora; si el mercado estaba cerrado, el último cierre anterior. "
+            "Pulsa una gráfica para el detalle y otra vez para cerrarlo."
         )
         self.note.setObjectName("muted")
         self.note.setWordWrap(True)
         layout.addWidget(self.note)
-        layout.addWidget(self._build_table(), 1)
+        self.summary = QLabel("")
+        self.summary.setObjectName("phaseTitle")
+        layout.addWidget(self.summary)
+        layout.addWidget(self._build_board(), 1)
+        layout.addWidget(self._build_detail())
         self._show(self.portfolio.valuate({}))
 
     def _build_bar(self) -> QWidget:
         frame = QFrame()
         frame.setObjectName("criteria")
-        layout = QHBoxLayout(frame)
+        layout = QVBoxLayout(frame)
         layout.setContentsMargins(14, 10, 14, 10)
+        layout.setSpacing(8)
+        top = QHBoxLayout()
         tickers_label = QLabel("Tickers")
         tickers_label.setObjectName("muted")
         self.tickers = QLineEdit()
         self.tickers.setPlaceholderText("AAPL o AAPL, MSFT o AAPL:1500, MSFT:800")
         amount_label = QLabel("Aportación")
         amount_label.setObjectName("muted")
-        self.amount = QDoubleSpinBox()
+        self.amount = _CompactAmount()
         self.amount.setRange(0, 100_000_000_000)
         self.amount.setDecimals(2)
         self.amount.setSingleStep(100)
@@ -116,52 +117,137 @@ class SimulationPage(QWidget):
         self.amount.setToolTip("Importe en USD para cada ticker que no lleve su propia cifra.")
         unit = QLabel("USD")
         unit.setObjectName("muted")
+        top.addWidget(tickers_label)
+        top.addWidget(self.tickers, 1)
+        self.use_purchase_amount = QCheckBox("Importe de la compra")
+        self.use_purchase_amount.setToolTip(
+            "Márcalo para usar este importe en la compra. Si no, se usa la aportación."
+        )
+        self.purchase_amount = _CompactAmount()
+        self.purchase_amount.setRange(0, 100_000_000_000)
+        self.purchase_amount.setDecimals(2)
+        self.purchase_amount.setSingleStep(100)
+        self.purchase_amount.setValue(1000)
+        self.purchase_amount.setGroupSeparatorShown(True)
+        self.purchase_amount.setVisible(False)
+        self.purchase_amount.setToolTip("Importe de esta compra, en lugar de la aportación.")
+        self.purchase_unit = QLabel("USD")
+        self.purchase_unit.setObjectName("muted")
+        self.purchase_unit.setVisible(False)
+        self.use_purchase_amount.toggled.connect(self._toggle_purchase_amount)
+        top.addWidget(amount_label)
+        top.addWidget(self.amount)
+        top.addWidget(unit)
+        top.addWidget(self.use_purchase_amount)
+        top.addWidget(self.purchase_amount)
+        top.addWidget(self.purchase_unit)
+        bottom = QHBoxLayout()
+        day_label = QLabel("Día")
+        day_label.setObjectName("muted")
+        now = datetime.now().astimezone()
+        self.buy_date = QDateEdit()
+        self.buy_date.setCalendarPopup(True)
+        self.buy_date.setDisplayFormat("dd/MM/yyyy")
+        self.buy_date.setDate(QDate(now.year, now.month, now.day))
+        self.buy_date.setMaximumDate(QDate(now.year, now.month, now.day))
+        time_label = QLabel("Hora")
+        time_label.setObjectName("muted")
+        self.buy_time = QTimeEdit()
+        self.buy_time.setDisplayFormat("HH:mm")
+        self.buy_time.setTime(QTime(now.hour, now.minute))
+        self.when_hint = QLabel("")
+        self.when_hint.setObjectName("muted")
+        self.when_hint.setMinimumWidth(0)
+        self.when_hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.buy_date.dateChanged.connect(lambda _value: self._sync_hint())
+        self.buy_time.timeChanged.connect(lambda _value: self._sync_hint())
+        self._sync_hint()
         self.buy_button = QPushButton("Comprar")
         self.buy_button.setObjectName("primary")
         self.buy_button.clicked.connect(self._buy)
-        layout.addWidget(tickers_label)
-        layout.addWidget(self.tickers, 1)
-        layout.addWidget(amount_label)
-        layout.addWidget(self.amount)
-        layout.addWidget(unit)
-        layout.addWidget(self.buy_button)
+        bottom.addWidget(day_label)
+        bottom.addWidget(self.buy_date)
+        bottom.addWidget(time_label)
+        bottom.addWidget(self.buy_time)
+        bottom.addWidget(self.when_hint, 1)
+        bottom.addWidget(self.buy_button)
+        layout.addLayout(top)
+        layout.addLayout(bottom)
         return frame
 
-    def _build_table(self) -> QWidget:
-        card = QFrame()
-        card.setObjectName("tableCard")
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(8, 8, 8, 8)
-        self.table = QTableWidget(0, len(HEADERS))
-        self.table.setHorizontalHeaderLabels(HEADERS)
-        self.table.verticalHeader().setVisible(False)
-        self.table.setAlternatingRowColors(True)
-        self.table.setShowGrid(False)
-        self.table.setWordWrap(False)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-        header = self.table.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        header.setStretchLastSection(True)
-        self.table.setColumnWidth(0, 84)
-        self.table.setColumnWidth(1, 220)
-        for index in range(2, len(HEADERS) - 1):
-            self.table.setColumnWidth(index, 120)
-        layout.addWidget(self.table)
-        return card
+    def _build_board(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.board = QWidget()
+        self.board_layout = QGridLayout(self.board)
+        self.board_layout.setContentsMargins(0, 0, 0, 0)
+        self.board_layout.setSpacing(12)
+        scroll.setWidget(self.board)
+        return scroll
+
+    def _build_detail(self) -> QWidget:
+        self.detail = QFrame()
+        self.detail.setObjectName("detailCard")
+        layout = QVBoxLayout(self.detail)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(8)
+        self.detail_title = QLabel("Pulsa una acción para ver el detalle.")
+        self.detail_title.setObjectName("phaseTitle")
+        self.detail_situation = QLabel("")
+        self.detail_situation.setObjectName("muted")
+        self.detail_situation.setWordWrap(True)
+        layout.addWidget(self.detail_title)
+        layout.addWidget(self.detail_situation)
+        self.detail_facts = QWidget()
+        grid = QGridLayout(self.detail_facts)
+        grid.setContentsMargins(0, 4, 0, 0)
+        grid.setHorizontalSpacing(24)
+        grid.setVerticalSpacing(6)
+        self.detail_values: dict[str, QLabel] = {}
+        labels = (
+            "Aportación",
+            "Precio compra",
+            "Títulos",
+            "Precio actual",
+            "Valor actual",
+            "Resultado",
+            "Resultado %",
+            "Día y hora",
+            "Sesión compra",
+            "Sesión actual",
+        )
+        for index, name in enumerate(labels):
+            caption = QLabel(name)
+            caption.setObjectName("muted")
+            value = QLabel("—")
+            value.setWordWrap(True)
+            value.setMinimumWidth(0)
+            value.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            self.detail_values[name] = value
+            row, column = divmod(index, 3)
+            grid.addWidget(caption, row * 2, column)
+            grid.addWidget(value, row * 2 + 1, column)
+        layout.addWidget(self.detail_facts)
+        self.detail.hide()
+        return self.detail
 
     def _buy(self) -> None:
         if self._running():
             return
         try:
-            orders = parse_orders(self.tickers.text(), float(self.amount.value()))
+            orders = parse_orders(self.tickers.text(), self._purchase_default())
         except ValueError as exc:
             self.note.setText(str(exc))
             return
+        moment = self._chosen_moment()
+        if moment > datetime.now().astimezone() + timedelta(minutes=1):
+            self.note.setText("Esa hora todavía no ha llegado.")
+            return
         self._orders = orders
+        self._bought_at = moment
         symbols = [symbol for symbol, _amount in orders]
-        self.note.setText("Descargando el último cierre de " + ", ".join(symbols) + "…")
+        self.note.setText("Descargando el precio de " + ", ".join(symbols) + "…")
         self._start(symbols)
 
     def apply_book(self, book: MarketBook | None) -> None:
@@ -175,11 +261,14 @@ class SimulationPage(QWidget):
         if not rows:
             return
         total = sum(row.result or 0 for row in rows if row.result is not None)
-        self.note.setText(f"{len(rows)} compras. Resultado {total:,.2f} USD. El precio actual sale del panel.")
+        self.note.setText(
+            f"{len(rows)} compras. Resultado {total:,.2f} USD. "
+            "Pulsa una gráfica para el detalle y otra vez para cerrarlo."
+        )
 
     def _start(self, symbols: list[str]) -> None:
         self._set_busy(True)
-        self._worker = _QuoteWorker(symbols)
+        self._worker = _QuoteWorker(symbols, self._bought_at or self._chosen_moment())
         self._worker.finished_ok.connect(self._on_quotes)
         self._worker.failed.connect(self._on_failed)
         self._worker.finished.connect(lambda: self._set_busy(False))
@@ -189,7 +278,7 @@ class SimulationPage(QWidget):
         if not isinstance(quotes, dict):
             return
         loaded = _with_company_names(quotes, self._market_quotes)
-        notes = self.portfolio.buy(self._orders, loaded)
+        notes = self.portfolio.buy(self._orders, loaded, bought_at=self._bought_at)
         save_portfolio(self.portfolio, portfolio_path())
         self.tickers.clear()
         self._show(self.portfolio.valuate(_prefer_market(self._market_quotes, loaded)))
@@ -204,49 +293,204 @@ class SimulationPage(QWidget):
     def _set_busy(self, busy: bool) -> None:
         self.buy_button.setEnabled(not busy)
         self.tickers.setEnabled(not busy)
+        self.amount.setEnabled(not busy)
+        self.use_purchase_amount.setEnabled(not busy)
+        self.purchase_amount.setEnabled(not busy and self.use_purchase_amount.isChecked())
+        self.buy_date.setEnabled(not busy)
+        self.buy_time.setEnabled(not busy)
 
     def _show(self, rows: list[Valuation]) -> None:
-        self.table.setRowCount(len(rows))
-        for index, row in enumerate(rows):
-            result_color = TEXT
-            if row.result is not None and row.result > 0:
-                result_color = GAIN
-            elif row.result is not None and row.result < 0:
-                result_color = LOSS
-            cells = [
-                (row.symbol, row.symbol, False, TEXT),
-                (row.name, row.name, False, TEXT),
-                (f"{row.contribution:,.2f}", row.contribution, True, TEXT),
-                (f"{row.buy_price:,.2f}", row.buy_price, True, TEXT),
-                (f"{row.shares:,.4f}", row.shares, True, TEXT),
-                (_blank(row.current_price), row.current_price or 0, True, TEXT),
-                (_blank(row.market_value), row.market_value or 0, True, TEXT),
-                (_blank(row.result), row.result or 0, True, result_color),
-                (_blank(row.result_pct, suffix="%"), row.result_pct or 0, True, result_color),
-                (row.buy_session.isoformat(), row.buy_session.isoformat(), False, TEXT),
-                (
-                    "—" if row.current_session is None else row.current_session.isoformat(),
-                    "" if row.current_session is None else row.current_session.isoformat(),
-                    False,
-                    TEXT,
-                ),
-                (row.situation, row.situation, False, TEXT),
-            ]
-            for column, (text, value, numeric, color) in enumerate(cells):
-                item: QTableWidgetItem
-                if numeric:
-                    item = _NumberItem(text, float(value))
-                else:
-                    item = QTableWidgetItem(text)
-                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                item.setForeground(color)
-                self.table.setItem(index, column, item)
+        self._rows = rows
+        symbols = {row.symbol for row in rows}
+        if self._selected not in symbols:
+            self._selected = None
+        self._rebuild_cards()
+        self._paint_summary(rows)
+        self._paint_detail()
+
+    def refresh_theme(self) -> None:
+        self._show(self._rows)
+
+    def _toggle_purchase_amount(self, checked: bool) -> None:
+        self.purchase_amount.setVisible(checked)
+        self.purchase_unit.setVisible(checked)
+        self.purchase_amount.setEnabled(checked and not self._running())
+        if checked:
+            self.purchase_amount.setValue(self.amount.value())
+            self.purchase_amount.setFocus()
+
+    def _purchase_default(self) -> float:
+        if self.use_purchase_amount.isChecked():
+            return float(self.purchase_amount.value())
+        return float(self.amount.value())
+
+    def _chosen_moment(self) -> datetime:
+        day = self.buy_date.date()
+        clock = self.buy_time.time()
+        zone = datetime.now().astimezone().tzinfo
+        return datetime(day.year(), day.month(), day.day(), clock.hour(), clock.minute(), tzinfo=zone)
+
+    def _sync_hint(self) -> None:
+        self.when_hint.setText(order_clock(self._chosen_moment()))
+
+    def _select(self, symbol: str) -> None:
+        self._selected = None if self._selected == symbol else symbol
+        for card in self._cards:
+            card.set_selected(card.symbol == self._selected)
+        self._paint_detail()
+
+    def _rebuild_cards(self) -> None:
+        while self.board_layout.count():
+            item = self.board_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
+        self._cards = []
+        columns = 3
+        for index, row in enumerate(self._rows):
+            card = _CourseCard(row, _series_for(row))
+            card.set_selected(row.symbol == self._selected)
+            card.clicked.connect(self._select)
+            self._cards.append(card)
+            self.board_layout.addWidget(card, index // columns, index % columns)
+        for column in range(columns):
+            self.board_layout.setColumnStretch(column, 1)
+        self.board_layout.setRowStretch(self.board_layout.rowCount(), 1)
+
+    def _paint_summary(self, rows: list[Valuation]) -> None:
+        priced = [row for row in rows if row.result is not None]
+        if not priced:
+            self.summary.setText("")
+            return
+        total = sum(row.result or 0 for row in priced)
+        contribution = sum(row.contribution for row in priced)
+        percent = total / contribution * 100 if contribution else 0
+        color = _tone_color(total)
+        self.summary.setText(f"Resultado {total:+,.2f} USD · {percent:+.2f}%")
+        self.summary.setStyleSheet(f"color: {color}; background: transparent; font-size: 18px; font-weight: 600;")
+
+    def _paint_detail(self) -> None:
+        row = next((item for item in self._rows if item.symbol == self._selected), None)
+        if row is None:
+            self.detail.hide()
+            return
+        self.detail.show()
+        self.detail_facts.show()
+        self.detail_title.setText(f"{row.symbol} · {row.name}")
+        self.detail_situation.setText(row.situation)
+        palette = current_palette()
+        result_color = _tone_color(row.result)
+        values = {
+            "Aportación": f"{row.contribution:,.2f} USD",
+            "Precio compra": f"{row.buy_price:,.2f}",
+            "Títulos": f"{row.shares:,.4f}",
+            "Precio actual": _blank(row.current_price),
+            "Valor actual": _blank(row.market_value),
+            "Resultado": _signed(row.result),
+            "Resultado %": _signed(row.result_pct, suffix="%"),
+            "Día y hora": order_clock(row.buy_at),
+            "Sesión compra": row.buy_session.isoformat(),
+            "Sesión actual": "—" if row.current_session is None else row.current_session.isoformat(),
+        }
+        for name, text in values.items():
+            label = self.detail_values[name]
+            label.setText(text)
+            if name in {"Resultado", "Resultado %"}:
+                label.setStyleSheet(f"color: {result_color}; background: transparent; font-weight: 600;")
+            else:
+                label.setStyleSheet(f"color: {palette.text}; background: transparent;")
+
+
+def _tone_color(result: float | None) -> str:
+    palette = current_palette()
+    if result is None or result == 0:
+        return palette.muted
+    return palette.gain if result > 0 else palette.loss
 
 
 def _blank(value: float | None, suffix: str = "") -> str:
     if value is None:
         return "—"
     return f"{value:,.2f}{suffix}"
+
+
+def _signed(value: float | None, suffix: str = "") -> str:
+    if value is None:
+        return "—"
+    return f"{value:+,.2f}{suffix}"
+
+
+def _series_for(row: Valuation) -> list[float]:
+    frame = HistoryCache(cache_dir()).read(row.symbol)
+    closes: list[float] = []
+    if frame is not None and not frame.empty:
+        try:
+            since_buy = frame[frame.index.date >= row.buy_session]
+        except (AttributeError, TypeError):
+            since_buy = frame
+        chosen = since_buy if len(since_buy) >= 2 else frame.tail(40)
+        closes = [float(value) for value in chosen["close"].tolist()]
+    return position_course(closes, row.buy_price, row.current_price)
+
+
+class _CourseCard(QFrame):
+    clicked = pyqtSignal(str)
+
+    def __init__(self, row: Valuation, series: list[float]) -> None:
+        super().__init__()
+        self.symbol = row.symbol
+        self.setObjectName("courseCard")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMinimumSize(180, 156)
+        if row.result is not None and row.result > 0:
+            tone = "gain"
+        elif row.result is not None and row.result < 0:
+            tone = "loss"
+        else:
+            tone = "flat"
+        self.setProperty("tone", tone)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(2)
+        head = QHBoxLayout()
+        symbol = QLabel(row.symbol)
+        palette = current_palette()
+        symbol.setStyleSheet(
+            f"font-size: 16px; font-weight: 700; background: transparent; color: {palette.text};"
+        )
+        change = QLabel("—" if row.result_pct is None else f"{row.result_pct:+.2f}%")
+        color = _tone_color(row.result)
+        change.setStyleSheet(f"color: {color}; font-size: 18px; font-weight: 700; background: transparent;")
+        head.addWidget(symbol)
+        head.addStretch(1)
+        head.addWidget(change)
+        name = QLabel(row.name)
+        name.setObjectName("muted")
+        name.setWordWrap(True)
+        name.setMinimumWidth(0)
+        name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        chart = CourseChart()
+        chart.set_course(series, row.buy_price, row.contribution, row.market_value)
+        prices = QLabel(f"{row.buy_price:,.2f}  →  {_blank(row.current_price)}")
+        prices.setObjectName("muted")
+        layout.addLayout(head)
+        layout.addWidget(name)
+        layout.addWidget(chart, 1)
+        layout.addWidget(prices)
+        for child in self.findChildren(QWidget):
+            child.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+    def set_selected(self, selected: bool) -> None:
+        self.setProperty("selected", selected)
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self.symbol)
+        super().mousePressEvent(event)
 
 
 def _quotes_from_book(book: MarketBook) -> dict[str, ImportedQuote]:

@@ -26,11 +26,20 @@ def test_window_opens_with_the_default_screen() -> None:
     assert window.dashboard_nav.text() == "Dashboard"
     assert window.export_nav.text() == "Exportación"
     assert window.simulation_nav.text() == "Simulación"
+    assert window.settings_nav.text() == "Configuración"
     assert window.stack.currentWidget() is window.dashboard
+    window._show_page("settings")
+    assert window.stack.currentWidget() is window.settings_page
     assert window.destination_edit.text().endswith("exports")
     window._show_page("simulation")
     assert window.stack.currentWidget() is window.simulation
     assert window.simulation.buy_button.text() == "Comprar"
+    assert window.simulation.buy_date.displayFormat() == "dd/MM/yyyy"
+    assert window.simulation.buy_time.displayFormat() == "HH:mm"
+    assert window.simulation.use_purchase_amount.text() == "Importe de la compra"
+    assert not window.simulation.use_purchase_amount.isChecked()
+    assert not window.simulation.purchase_amount.isVisible()
+    assert window.simulation._purchase_default() == window.simulation.amount.value()
     window._show_page("export")
     assert window.table.columnCount() == 23
     assert "Listo." in window.log.toPlainText()

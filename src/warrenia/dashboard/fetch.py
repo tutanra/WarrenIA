@@ -17,7 +17,10 @@ PAGE_SIZE = 100
 _SYMBOL = re.compile(r"^[A-Z][A-Z0-9.-]{0,9}$")
 
 
-def fetch_market_book(extra_symbols: list[str] | None = None) -> MarketBook:
+def fetch_market_book(
+    extra_symbols: list[str] | None = None,
+    previous: MarketBook | None = None,
+) -> MarketBook:
     rows = _nasdaq_rows()
     present = {
         str(row.get("symbol") or "").strip().upper()
@@ -31,11 +34,60 @@ def fetch_market_book(extra_symbols: list[str] | None = None) -> MarketBook:
             needed.append(symbol)
     for raw in extra_symbols or []:
         symbol = raw.strip().upper()
-        if _SYMBOL.fullmatch(symbol) and symbol not in present and symbol not in needed:
+        if _SYMBOL.fullmatch(symbol) and symbol not in needed:
             needed.append(symbol)
-    book = assemble_book(rows, components, _fetch_many(needed), as_ny())
+    supplements = _fetch_many(needed)
+    missing = [symbol for symbol in needed if symbol not in supplements]
+    if missing:
+        supplements.update(_fetch_many(missing, workers=2))
+    book = assemble_book(rows, components, supplements, as_ny())
+    book = _keep_previous_live(book, previous, needed, supplements)
     save_market_book(book)
     return book
+
+
+def patch_book(book: MarketBook, symbols: list[str]) -> MarketBook | None:
+    """Actualiza ya el precio en vivo de la cartera, sin esperar al listado completo."""
+    wanted: list[str] = []
+    for raw in symbols:
+        symbol = str(raw).strip().upper()
+        if _SYMBOL.fullmatch(symbol) and symbol not in wanted:
+            wanted.append(symbol)
+    live = _fetch_many(wanted)
+    if not live:
+        return None
+    quotes = dict(book.quotes)
+    for symbol, extra in live.items():
+        current = quotes.get(symbol)
+        quotes[symbol] = extra if current is None else current.with_live(extra)
+    updated = MarketBook(updated_at=as_ny(), quotes=quotes)
+    save_market_book(updated)
+    return updated
+
+
+def _keep_previous_live(
+    book: MarketBook,
+    previous: MarketBook | None,
+    wanted: list[str],
+    fetched: dict[str, MarketQuote],
+) -> MarketBook:
+    """Si la cotización suelta falla, no se vuelve al precio viejo del listado."""
+    if previous is None:
+        return book
+    quotes = dict(book.quotes)
+    changed = False
+    for symbol in wanted:
+        if symbol in fetched:
+            continue
+        old = previous.quotes.get(symbol)
+        if old is None:
+            continue
+        current = quotes.get(symbol)
+        quotes[symbol] = old if current is None else current.with_live(old)
+        changed = True
+    if not changed:
+        return book
+    return MarketBook(updated_at=book.updated_at, quotes=quotes)
 
 
 def _nasdaq_rows() -> list[dict]:
@@ -69,11 +121,11 @@ def _nasdaq_rows() -> list[dict]:
     return collected
 
 
-def _fetch_many(symbols: list[str]) -> dict[str, MarketQuote]:
+def _fetch_many(symbols: list[str], workers: int = 4) -> dict[str, MarketQuote]:
     if not symbols:
         return {}
     found: dict[str, MarketQuote] = {}
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         for quote in pool.map(_fetch_one, symbols):
             if quote is not None:
                 found[quote.symbol] = quote
@@ -92,14 +144,8 @@ def _fetch_one(symbol: str) -> MarketQuote | None:
         if price is None:
             return None
         change = parse_percent(primary.get("percentageChange"))
-        summary = get_json(
-            f"https://api.nasdaq.com/api/quote/{symbol}/summary",
-            params={"assetclass": "stocks"},
-        )
-        stats = (summary.get("data") or {}).get("summaryData") or {}
-        cap_row = stats.get("MarketCap") or {}
-        cap = parse_market_cap(cap_row.get("value") if isinstance(cap_row, dict) else None) or 0.0
         name = clean_company_name(str(data.get("companyName") or symbol), symbol)
+        cap = _market_cap(symbol)
         return MarketQuote(
             symbol=symbol,
             name=name,
@@ -110,3 +156,16 @@ def _fetch_one(symbol: str) -> MarketQuote | None:
         )
     except (RuntimeError, TypeError, ValueError):
         return None
+
+
+def _market_cap(symbol: str) -> float:
+    try:
+        summary = get_json(
+            f"https://api.nasdaq.com/api/quote/{symbol}/summary",
+            params={"assetclass": "stocks"},
+        )
+        stats = (summary.get("data") or {}).get("summaryData") or {}
+        cap_row = stats.get("MarketCap") or {}
+        return parse_market_cap(cap_row.get("value") if isinstance(cap_row, dict) else None) or 0.0
+    except (RuntimeError, TypeError, ValueError):
+        return 0.0

@@ -47,6 +47,12 @@ def market_path() -> Path:
     return folder / "mercado.json"
 
 
+def settings_path() -> Path:
+    folder = work_root() / "cache"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / "configuracion.json"
+
+
 def portfolio_path() -> Path:
     folder = work_root() / "portfolio"
     folder.mkdir(parents=True, exist_ok=True)

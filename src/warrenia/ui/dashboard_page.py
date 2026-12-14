@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSplitter, QVBoxLayout, QWidget
-from PyQt6.QtCore import Qt
+from datetime import datetime
+
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QSplitter, QVBoxLayout, QWidget
 
 from warrenia.dashboard.model import (
     CHART_LIMIT,
@@ -14,7 +16,9 @@ from warrenia.dashboard.model import (
     market_pulse,
 )
 from warrenia.domain.calendar import as_ny
+from warrenia.domain.clocks import describe_clocks
 from warrenia.ui.heatmap import HeatMap
+from warrenia.ui.theme import current_palette
 
 
 class DashboardPage(QWidget):
@@ -31,6 +35,9 @@ class DashboardPage(QWidget):
         )
         self.hint.setObjectName("muted")
         self.hint.setWordWrap(True)
+        self.hint.setMinimumWidth(0)
+        self.hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        layout.addWidget(self._build_clocks())
         layout.addWidget(self.hint)
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.dow_title, self.dow_change, self.dow_bar, self.dow_breadth, self.dow_detail, self.dow_map, dow_card = (
@@ -52,12 +59,42 @@ class DashboardPage(QWidget):
         layout.addWidget(splitter, 1)
         self.status = QLabel("Sin cotizaciones guardadas.")
         self.status.setObjectName("muted")
+        self.status.setWordWrap(True)
+        self.status.setMinimumWidth(0)
+        self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         layout.addWidget(self.status)
+        self._book: MarketBook | None = None
+        self._clock = QTimer(self)
+        self._clock.setInterval(1000)
+        self._clock.timeout.connect(self._tick)
+        self._clock.start()
+        self._tick()
+        self.refresh_theme()
+
+    def _build_clocks(self) -> QWidget:
+        frame = QFrame()
+        frame.setObjectName("clockStrip")
+        layout = QHBoxLayout(frame)
+        layout.setContentsMargins(14, 10, 14, 10)
+        self.ny_clock = QLabel("")
+        self.ny_clock.setObjectName("phaseTitle")
+        self.local_clock = QLabel("")
+        self.local_clock.setObjectName("phaseTitle")
+        layout.addWidget(self.ny_clock)
+        layout.addStretch(1)
+        layout.addWidget(self.local_clock)
+        return frame
+
+    def _tick(self) -> None:
+        ny, local = describe_clocks(datetime.now().astimezone())
+        self.ny_clock.setText(ny)
+        self.local_clock.setText(local)
 
     def set_status(self, text: str) -> None:
         self.status.setText(text)
 
     def set_book(self, book: MarketBook | None) -> None:
+        self._book = book
         if book is None or not book.quotes:
             self.dow_map.set_quotes([])
             self.nasdaq_map.set_quotes([])
@@ -77,13 +114,25 @@ class DashboardPage(QWidget):
         _paint_change(self.nasdaq_change, cap_weighted_change(shown_nasdaq))
         _paint_pulse(self.dow_bar, self.dow_breadth, self.dow_detail, market_pulse(shown_dow))
         _paint_pulse(self.nasdaq_bar, self.nasdaq_breadth, self.nasdaq_detail, market_pulse(shown_nasdaq))
-        stamp = as_ny(book.updated_at).strftime("%H:%M")
+        stamp = book.updated_at
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=as_ny().tzinfo)
+        ny_time = as_ny(stamp).strftime("%H:%M")
+        local_time = stamp.astimezone().strftime("%H:%M")
         self.status.setText(
-            f"Actualizado a las {stamp} (hora de Nueva York). "
+            f"Actualizado a las {ny_time} en Nueva York y a las {local_time} en hora local. "
             f"Dow Jones {_shown(len(shown_dow), len(dow))}, "
             f"Nasdaq {_shown(len(shown_nasdaq), len(nasdaq))}. "
             "Se renueva cada 5 minutos."
         )
+
+    def refresh_theme(self) -> None:
+        palette = current_palette()
+        self.dow_map.set_canvas(palette.window)
+        self.nasdaq_map.set_canvas(palette.window)
+        self.dow_bar.apply_palette()
+        self.nasdaq_bar.apply_palette()
+        self.set_book(self._book)
 
 
 def _shown(visible: int, total: int) -> str:
@@ -128,12 +177,19 @@ class _BreadthBar(QWidget):
         self._layout = QHBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._layout.setSpacing(2)
-        self.up = _swatch("#249660")
-        self.flat = _swatch("#3A414B")
-        self.down = _swatch("#B04E44")
+        self.up = _swatch(current_palette().gain)
+        self.flat = _swatch(current_palette().flat)
+        self.down = _swatch(current_palette().loss)
         self._layout.addWidget(self.up)
         self._layout.addWidget(self.flat)
         self._layout.addWidget(self.down)
+        self.apply_palette()
+
+    def apply_palette(self) -> None:
+        palette = current_palette()
+        self.up.setStyleSheet(_swatch_style(palette.gain))
+        self.flat.setStyleSheet(_swatch_style(palette.flat))
+        self.down.setStyleSheet(_swatch_style(palette.loss))
 
     def set_counts(self, rising: int, flat: int, falling: int) -> None:
         for widget, count in ((self.up, rising), (self.flat, flat), (self.down, falling)):
@@ -143,8 +199,12 @@ class _BreadthBar(QWidget):
 
 def _swatch(color: str) -> QFrame:
     frame = QFrame()
-    frame.setStyleSheet(f"background: {color}; border-radius: 3px;")
+    frame.setStyleSheet(_swatch_style(color))
     return frame
+
+
+def _swatch_style(color: str) -> str:
+    return f"background: {color}; border-radius: 3px;"
 
 
 def _paint_pulse(bar: _BreadthBar, breadth: QLabel, detail: QLabel, pulse: MarketPulse) -> None:
@@ -153,10 +213,11 @@ def _paint_pulse(bar: _BreadthBar, breadth: QLabel, detail: QLabel, pulse: Marke
         breadth.setText("—")
         detail.setText("")
         return
-    parts = [f'<span style="color:#8FCBB3">{pulse.rising_pct}% en verde</span>']
+    palette = current_palette()
+    parts = [f'<span style="color:{palette.gain}">{pulse.rising_pct}% en verde</span>']
     if pulse.flat_pct:
-        parts.append(f'<span style="color:#A7A29A">{pulse.flat_pct}% sin cambio</span>')
-    parts.append(f'<span style="color:#E0A090">{pulse.falling_pct}% en rojo</span>')
+        parts.append(f'<span style="color:{palette.muted}">{pulse.flat_pct}% sin cambio</span>')
+    parts.append(f'<span style="color:{palette.loss}">{pulse.falling_pct}% en rojo</span>')
     breadth.setText(" · ".join(parts))
     lines: list[str] = []
     if pulse.cap_rising_pct is not None and pulse.median_change is not None:
@@ -172,15 +233,16 @@ def _paint_pulse(bar: _BreadthBar, breadth: QLabel, detail: QLabel, pulse: Marke
 
 
 def _paint_change(label: QLabel, change: float | None) -> None:
+    palette = current_palette()
     if change is None:
         label.setText("—")
-        label.setStyleSheet("color: #A7A29A; background: transparent; font-weight: 600;")
+        label.setStyleSheet(f"color: {palette.muted}; background: transparent; font-weight: 600;")
         return
     if change > 0.05:
-        color = "#8FCBB3"
+        color = palette.gain
     elif change < -0.05:
-        color = "#E0A090"
+        color = palette.loss
     else:
-        color = "#A7A29A"
+        color = palette.muted
     label.setText(f"{change:+.2f}%")
     label.setStyleSheet(f"color: {color}; background: transparent; font-weight: 600;")
