@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 from warrenia.domain.clocks import describe_clocks
 from warrenia.ui.settings_store import Settings, load_settings, save_settings
-from warrenia.ui.theme import THEMES, stylesheet, theme_by_id
+from warrenia.ui.theme import THEMES, stylesheet, theme_by_id, ui_scale, use_scale
 
 
 def test_themes_include_common_light_and_dark_palettes() -> None:
@@ -26,10 +26,33 @@ def test_stylesheet_follows_the_palette() -> None:
 
 def test_settings_roundtrip(tmp_path) -> None:
     path = tmp_path / "configuracion.json"
-    save_settings(Settings(theme="nord"), path)
-    assert load_settings(path).theme == "nord"
+    save_settings(Settings(theme="nord", ui_scale=1.3), path)
+    loaded = load_settings(path)
+    assert loaded.theme == "nord"
+    assert loaded.ui_scale == 1.3
     path.write_text('{"theme": "no-existe"}', encoding="utf-8")
-    assert load_settings(path).theme == "grafito"
+    missing = load_settings(path)
+    assert missing.theme == "grafito"
+    assert missing.ui_scale == 1.0
+    path.write_text('{"theme": "grafito", "ui_scale": "grande"}', encoding="utf-8")
+    assert load_settings(path).ui_scale == 1.0
+    path.write_text('{"theme": "grafito", "ui_scale": 3}', encoding="utf-8")
+    assert load_settings(path).ui_scale == 1.0
+
+
+def test_stylesheet_scales_the_base_font() -> None:
+    previous = ui_scale()
+    try:
+        use_scale(1.5)
+        css = stylesheet(theme_by_id("papel"))
+        assert "font-size: 20px" in css
+        assert "font-size: 13px" not in css
+        use_scale(0.8)
+        shrunk = stylesheet(theme_by_id("papel"))
+        assert "font-size: 10px" in shrunk
+        assert "1px solid" in shrunk
+    finally:
+        use_scale(previous)
 
 
 def test_cash_session_marks_the_new_york_day() -> None:

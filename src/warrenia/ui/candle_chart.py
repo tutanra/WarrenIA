@@ -8,20 +8,29 @@ from PyQt6.QtGui import QColor, QFont, QPainter, QPen
 from PyQt6.QtWidgets import QWidget
 
 from warrenia.simulation.candles import axis_marks
-from warrenia.ui.theme import current_palette
+from warrenia.ui.theme import current_palette, px
 
 
 class CandleChart(QWidget):
-    def __init__(self) -> None:
+    def __init__(self, compact: bool = False) -> None:
         super().__init__()
+        self._compact = compact
         self._frame = pd.DataFrame()
         self._buy: float | None = None
         self._status = ""
         self._caption = ""
         self._interval = "1d"
         self._range = "actual"
-        self.setMinimumHeight(220)
         self.setStyleSheet("background: transparent;")
+        self.apply_scale()
+
+    def apply_scale(self) -> None:
+        if self._compact:
+            self.setMinimumHeight(px(36))
+            self.setMinimumWidth(0)
+        else:
+            self.setMinimumHeight(px(220))
+        self.update()
 
     def set_status(self, text: str) -> None:
         self._status = text
@@ -65,39 +74,44 @@ class CandleChart(QWidget):
             low = min(low, self._buy)
             high = max(high, self._buy)
         span = high - low or 1.0
-        right_axis = 56.0
-        time_axis = 18.0
-        volume_share = 0.22
-        left = 8.0
-        top = 22.0 if self._caption else 8.0
+        compact = self._compact
+        right_axis = 0.0 if compact else float(px(56))
+        time_axis = 0.0 if compact else float(px(18))
+        volume_share = 0.0 if compact else 0.22
+        left = float(px(3 if compact else 8))
+        top = float(px(2 if compact else (22 if self._caption else 8)))
         plot_right = float(self.width()) - right_axis
         plot_bottom = float(self.height()) - time_axis
         price_bottom = top + (plot_bottom - top) * (1 - volume_share)
-        volume_top = price_bottom + 8
-        slot = (plot_right - left) / count
+        volume_top = price_bottom + (0 if compact else px(8))
+        edge = float(px(4)) if compact else 0.0
+        plot_top = top + edge
+        plot_floor = max(price_bottom - edge, plot_top + 1.0)
+        slot = (plot_right - left) / max(count, 1)
 
         def ypos(value: float) -> float:
-            return top + (high - value) / span * (price_bottom - top)
+            return plot_top + (high - value) / span * (plot_floor - plot_top)
 
         def xpos(index: int) -> float:
             return left + (index + 0.5) * slot
 
-        painter.setPen(QPen(QColor(palette.line), 1))
-        for value in (high, (high + low) / 2, low):
-            y = ypos(value)
-            painter.drawLine(QPointF(left, y), QPointF(plot_right, y))
-            painter.setPen(QColor(palette.muted))
-            painter.drawText(QRectF(plot_right + 4, y - 8, right_axis - 6, 16), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, f"{value:,.2f}")
+        if not compact:
             painter.setPen(QPen(QColor(palette.line), 1))
+            for value in (high, (high + low) / 2, low):
+                y = ypos(value)
+                painter.drawLine(QPointF(left, y), QPointF(plot_right, y))
+                painter.setPen(QColor(palette.muted))
+                painter.drawText(
+                    QRectF(plot_right + px(4), y - px(8), right_axis - px(6), px(16)),
+                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                    f"{value:,.2f}",
+                )
+                painter.setPen(QPen(QColor(palette.line), 1))
 
-        if self._buy is not None and self._buy > 0:
-            guide = ypos(self._buy)
-        else:
-            guide = None
-
-        volumes = [float(value) for value in frame["volume"]]
-        peak = max(volumes) or 1.0
-        body = min(16.0, max(1.0, slot * 0.72))
+        guide = ypos(self._buy) if self._buy is not None and self._buy > 0 else None
+        volumes = [] if compact or "volume" not in frame else [float(value) for value in frame["volume"]]
+        peak = max(volumes) if volumes else 1.0
+        body = min(float(px(6 if compact else 16)), max(1.0, slot * 0.72))
         for index in range(count):
             open_ = float(frame["open"].iloc[index])
             close = float(frame["close"].iloc[index])
@@ -112,27 +126,35 @@ class CandleChart(QWidget):
             top_body = min(y_open, y_close)
             height = max(abs(y_close - y_open), 1.0)
             painter.drawRect(QRectF(x - body / 2, top_body, body, height))
-            bar = (volumes[index] / peak) * (plot_bottom - volume_top)
-            tint = QColor(color)
-            tint.setAlpha(140)
-            painter.setBrush(tint)
-            painter.drawRect(QRectF(x - body / 2, plot_bottom - bar, body, bar))
+            if volumes:
+                bar = (volumes[index] / peak) * (plot_bottom - volume_top)
+                tint = QColor(color)
+                tint.setAlpha(140)
+                painter.setBrush(tint)
+                painter.drawRect(QRectF(x - body / 2, plot_bottom - bar, body, bar))
+
+        if compact:
+            if guide is not None:
+                painter.setPen(QPen(_subtle_blue(), 1.15, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+                painter.drawLine(QPointF(left, guide), QPointF(plot_right, guide))
+            painter.end()
+            return
 
         if guide is not None:
             painter.setPen(QPen(QColor(palette.accent), 1.4, Qt.PenStyle.DashLine))
             painter.drawLine(QPointF(left, guide), QPointF(plot_right, guide))
             painter.setPen(QColor(palette.accent))
             tag = f"Compra {self._buy:,.2f}"
-            tag_top = guide - 16 if guide - 16 > top else guide + 2
+            tag_top = guide - px(16) if guide - px(16) > top else guide + 2
             painter.drawText(
-                QRectF(left + 2, tag_top, 130, 14),
+                QRectF(left + 2, tag_top, px(130), px(14)),
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                 tag,
             )
 
         painter.setPen(QColor(palette.muted))
         font = QFont(painter.font())
-        font.setPixelSize(10)
+        font.setPixelSize(px(10))
         painter.setFont(font)
         marks = axis_marks(frame.index, self._range, self._interval)
         placed: list[tuple[float, float, int, str]] = []
@@ -151,7 +173,18 @@ class CandleChart(QWidget):
                 visible.pop()
             visible.append((origin, width, index, label))
         for origin, width, _index, label in visible:
-            painter.drawText(QRectF(origin, plot_bottom + 2, width, 14), Qt.AlignmentFlag.AlignCenter, label)
+            painter.drawText(QRectF(origin, plot_bottom + 2, width, px(14)), Qt.AlignmentFlag.AlignCenter, label)
         if self._caption:
-            painter.drawText(QRectF(left, 0, plot_right - left, 16), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self._caption)
+            painter.drawText(
+                QRectF(left, 0, plot_right - left, px(16)),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                self._caption,
+            )
         painter.end()
+
+
+def _subtle_blue() -> QColor:
+    """Azul apagado, legible en tema claro y oscuro."""
+    color = QColor("#7AA3BF" if current_palette().kind == "Oscuro" else "#5E86A3")
+    color.setAlpha(165)
+    return color

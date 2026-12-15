@@ -19,10 +19,15 @@ def test_versions_compare_without_the_v_prefix() -> None:
 
 def test_each_platform_gets_its_own_installer() -> None:
     windows = RemoteAsset("WarrenIA-Setup-0.2.0-windows-x64.exe", "https://example.test/exe", 10)
+    windows_arm = RemoteAsset("WarrenIA-Setup-0.2.0-windows-arm64.exe", "https://example.test/arm", 11)
     linux = RemoteAsset("WarrenIA-0.2.0-x86_64.AppImage", "https://example.test/app", 20)
+    linux_arm = RemoteAsset("WarrenIA-0.2.0-aarch64.AppImage", "https://example.test/arm-app", 21)
     deb = RemoteAsset("warrenia_0.2.0_amd64.deb", "https://example.test/deb", 30)
-    assert choose_asset((windows, linux, deb), "win32") is windows
-    assert choose_asset((windows, linux, deb), "linux") is linux
+    assets = (windows, windows_arm, linux, linux_arm, deb)
+    assert choose_asset(assets, "win32", "AMD64") is windows
+    assert choose_asset(assets, "win32", "ARM64") is windows_arm
+    assert choose_asset(assets, "linux", "x86_64") is linux
+    assert choose_asset(assets, "linux", "aarch64") is linux_arm
 
 
 def test_release_payload_keeps_the_private_asset_url() -> None:

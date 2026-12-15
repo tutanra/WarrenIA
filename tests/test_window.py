@@ -17,6 +17,8 @@ def test_window_opens_with_the_default_screen() -> None:
     app = QApplication.instance() or QApplication([])
     window = MainWindow()
     assert window.windowTitle() == "WarrenIA"
+    assert not window.windowIcon().isNull()
+    assert not window.windowIcon().pixmap(32, 32).isNull()
     assert len(window.cards) == 6
     assert window.dow_box.isChecked()
     assert window.nasdaq_box.isChecked()
@@ -30,7 +32,7 @@ def test_window_opens_with_the_default_screen() -> None:
     assert window.stack.currentWidget() is window.dashboard
     window._show_page("settings")
     assert window.stack.currentWidget() is window.settings_page
-    assert window.destination_edit.text().endswith("exports")
+    assert window.export_button.isHidden()
     window._show_page("simulation")
     assert window.stack.currentWidget() is window.simulation
     assert window.simulation.buy_button.text() == "Comprar"
@@ -48,13 +50,41 @@ def test_window_opens_with_the_default_screen() -> None:
     assert window.simulation._chart_range == "1mo"
     assert not window.simulation._range_buttons["6mo"].isEnabled()
     assert window.simulation._range_buttons["1mo"].isEnabled()
+    assert window.settings_page.scale_slider.minimum() == 80
+    assert window.settings_page.scale_slider.maximum() == 150
+    assert window.settings_page.scale_slider.singleStep() == 10
+    assert window.settings_page.scale_slider.value() == round(window.settings.ui_scale * 100)
+    assert [(slot.interval, slot.range_id) for slot in window.simulation._overviews] == [
+        ("1h", "1mo"),
+        ("1d", "6mo"),
+        ("1d", "1y"),
+        ("1wk", "5y"),
+    ]
+    assert [slot.caption.text() for slot in window.simulation._overviews] == [
+        "1 hora · 1 mes",
+        "1 día · 6 meses",
+        "1 día · 1 año",
+        "1 sem · 5 años",
+    ]
+    window.simulation._overviews[3].clicked.emit("1wk", "5y")
+    assert window.simulation._interval == "1wk"
+    assert window.simulation._chart_range == "5y"
+    assert window.simulation._interval_buttons["1wk"].isChecked()
+    assert window.simulation._range_buttons["5y"].isChecked()
+    assert window.simulation._overviews[3].property("selected")
     assert window.simulation._interval_buttons["1h"].text() == "1 hora"
     window.simulation._chart_range = "5y"
     window.simulation._choose_interval("1h")
     assert window.simulation._chart_range == "1y"
     assert not window.simulation._range_buttons["5y"].isEnabled()
+    window.resize(1280, 840)
+    window.show()
     window._show_page("export")
+    app.processEvents()
+    sizes = window._export_split.sizes()
+    assert abs(sizes[2] - sum(sizes) / 2) <= 24
     assert window.table.columnCount() == 23
+    assert window.prompt_column.names.itemText(window.prompt_column.names.count() - 1) == "Plantilla por defecto"
     assert "Listo." in window.log.toPlainText()
     window.close()
     app.processEvents()

@@ -1,8 +1,19 @@
 #!/bin/sh
-# Empaqueta dist/WarrenIA como AppImage de x86_64.
+# Empaqueta dist/WarrenIA como AppImage de la arquitectura de esta máquina.
 set -eu
 
 version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+machine=$(uname -m)
+case "$machine" in
+  aarch64|arm64)
+    arch=aarch64
+    tool_name=appimagetool-aarch64.AppImage
+    ;;
+  *)
+    arch=x86_64
+    tool_name=appimagetool-x86_64.AppImage
+    ;;
+esac
 root=$(mktemp -d)
 appdir="$root/WarrenIA.AppDir"
 mkdir -p "$appdir/usr/bin"
@@ -29,9 +40,9 @@ EOF
 chmod 755 "$appdir/AppRun"
 
 tool="$root/appimagetool"
-curl -fsSL -o "$tool" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+curl -fsSL -o "$tool" "https://github.com/AppImage/appimagetool/releases/download/continuous/${tool_name}"
 chmod +x "$tool"
 mkdir -p dist
-APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$tool" "$appdir" "dist/WarrenIA-${version}-x86_64.AppImage"
-chmod +x "dist/WarrenIA-${version}-x86_64.AppImage"
+APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$arch" "$tool" "$appdir" "dist/WarrenIA-${version}-${arch}.AppImage"
+chmod +x "dist/WarrenIA-${version}-${arch}.AppImage"
 rm -rf "$root"

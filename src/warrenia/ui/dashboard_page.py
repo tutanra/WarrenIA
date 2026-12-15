@@ -135,9 +135,11 @@ class DashboardPage(QWidget):
         palette = current_palette()
         self.dow_map.set_canvas(palette.window)
         self.nasdaq_map.set_canvas(palette.window)
+        self.dow_map.apply_scale()
+        self.nasdaq_map.apply_scale()
         self.dow_bar.apply_palette()
         self.nasdaq_bar.apply_palette()
-        self.sessions.update()
+        self.sessions.apply_scale()
         self.set_book(self._book)
 
 

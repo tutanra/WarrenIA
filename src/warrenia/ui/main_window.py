@@ -8,6 +8,7 @@ from pathlib import Path
 
 from PyQt6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QCheckBox,
     QDoubleSpinBox,
     QFileDialog,
@@ -15,7 +16,6 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QLineEdit,
     QMainWindow,
     QPlainTextEdit,
     QProgressBar,
@@ -49,12 +49,13 @@ from warrenia.paths import cache_dir, export_dir
 from warrenia.pipeline.screen import ScreenPipeline
 from warrenia.ui.formatters import money, points, price, session_label, shares
 from warrenia.ui.dashboard_page import DashboardPage
-from warrenia.ui.icons import refresh_icon
+from warrenia.ui.icons import app_icon, refresh_icon
 from warrenia.ui.market_worker import MarketWorker
+from warrenia.ui.prompt_column import PromptColumn
 from warrenia.ui.settings_page import SettingsPage
 from warrenia.ui.settings_store import Settings, load_settings, save_settings
 from warrenia.ui.simulation_page import SimulationPage
-from warrenia.ui.theme import current_palette, stylesheet, theme_by_id, use_palette
+from warrenia.ui.theme import current_palette, px, stylesheet, theme_by_id, ui_scale, use_palette, use_scale
 from warrenia.ui.updater import UpdateController
 from warrenia import __version__
 
@@ -191,17 +192,21 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("WarrenIA")
+        self.setWindowIcon(app_icon())
         self.resize(1280, 840)
         self.setMinimumSize(740, 480)
         self.rows: list[ScreenRow] = []
         self.result: ScreenResult | None = None
+        self._export_folder = export_dir()
+        self._prompt_fitted = False
         self.worker: ScreenWorker | None = None
         self._market_worker: MarketWorker | None = None
         self._market_timer: QTimer | None = None
         self.book = None
         self.settings: Settings = load_settings()
         use_palette(theme_by_id(self.settings.theme))
-        self.setStyleSheet(stylesheet(current_palette()))
+        use_scale(self.settings.ui_scale)
+        self._apply_stylesheet()
 
         root = QWidget()
         root.setObjectName("root")
@@ -219,7 +224,9 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self.simulation)
         self.settings_page = SettingsPage()
         self.settings_page.set_current(current_palette().id)
+        self.settings_page.set_scale(ui_scale())
         self.settings_page.chosen.connect(self._apply_theme)
+        self.settings_page.scaled.connect(self._apply_scale)
         self.stack.addWidget(self.settings_page)
         outer.addWidget(self.stack, 1)
         self.book = load_market_book()
@@ -278,70 +285,48 @@ class MainWindow(QMainWindow):
     def _build_criteria(self) -> QWidget:
         frame = QFrame()
         frame.setObjectName("criteria")
-        layout = QVBoxLayout(frame)
+        layout = QHBoxLayout(frame)
         layout.setContentsMargins(14, 10, 14, 10)
         layout.setSpacing(8)
-        filters = QHBoxLayout()
         self.dow_box = QCheckBox("Dow Jones")
         self.dow_box.setChecked(True)
         self.nasdaq_box = QCheckBox("Nasdaq")
         self.nasdaq_box.setChecked(True)
-        filters.addWidget(self.dow_box)
-        filters.addWidget(self.nasdaq_box)
-        filters.addSpacing(8)
-        filters.addWidget(self._field_label("Cap. mínima"))
+        layout.addWidget(self.dow_box)
+        layout.addWidget(self.nasdaq_box)
+        layout.addSpacing(8)
+        layout.addWidget(self._field_label("Cap. mínima"))
         self.cap_input = self._spin(2000, 100, 5_000_000)
         self.cap_input.setToolTip("Capitalización mínima, en millones de dólares. El valor inicial equivale a 2.000 millones.")
-        filters.addWidget(self.cap_input)
+        layout.addWidget(self.cap_input)
         unit = QLabel("mill. USD")
         unit.setObjectName("muted")
-        filters.addWidget(unit)
-        filters.addStretch(1)
-        volume = QHBoxLayout()
-        volume.addWidget(self._field_label("Vol. medio"))
+        layout.addWidget(unit)
+        layout.addSpacing(8)
+        layout.addWidget(self._field_label("Vol. medio"))
         self.volume_input = self._spin(1_000_000, 100_000, 100_000_000_000)
         self.volume_input.setToolTip("Dólares negociados de media en las últimas 20 sesiones.")
-        volume.addWidget(self.volume_input)
+        layout.addWidget(self.volume_input)
         volume_unit = QLabel("USD")
         volume_unit.setObjectName("muted")
-        volume.addWidget(volume_unit)
-        volume.addStretch(1)
-        actions = QHBoxLayout()
-        actions.addStretch(1)
+        layout.addWidget(volume_unit)
+        layout.addStretch(1)
         self.refresh_button = QPushButton()
         self.refresh_button.setObjectName("icon")
         self.refresh_button.setIcon(refresh_icon(current_palette().text))
-        self.refresh_button.setFixedSize(36, 36)
+        self.refresh_button.setFixedSize(px(36), px(36))
         self.refresh_button.setToolTip("Actualizar el panel y los precios de la simulación")
         self.refresh_button.clicked.connect(self.refresh_market)
-        self.export_button = QPushButton("Exportar")
-        self.export_button.setEnabled(False)
-        self.export_button.clicked.connect(self._export_again)
         self.run_button = QPushButton("Ejecutar")
         self.run_button.setObjectName("primary")
         self.run_button.clicked.connect(self._run)
-        actions.addWidget(self.refresh_button)
-        actions.addWidget(self.export_button)
-        actions.addWidget(self.run_button)
-        layout.addLayout(filters)
-        layout.addLayout(volume)
-        layout.addLayout(actions)
-        return frame
-
-    def _build_destination(self) -> QWidget:
-        frame = QFrame()
-        frame.setObjectName("criteria")
-        layout = QHBoxLayout(frame)
-        layout.setContentsMargins(14, 10, 14, 10)
-        label = QLabel("Destino")
-        label.setObjectName("muted")
-        self.destination_edit = QLineEdit(str(export_dir()))
-        self.destination_edit.setToolTip("Carpeta donde se guardan el CSV y el Excel.")
-        self.browse_button = QPushButton("Examinar")
-        self.browse_button.clicked.connect(self._choose_destination)
-        layout.addWidget(label)
-        layout.addWidget(self.destination_edit, 1)
-        layout.addWidget(self.browse_button)
+        self.export_button = QPushButton("Exportar")
+        self.export_button.setVisible(False)
+        self.export_button.setToolTip("Elige una carpeta y guarda ahí el CSV y el Excel.")
+        self.export_button.clicked.connect(self._export_again)
+        layout.addWidget(self.refresh_button)
+        layout.addWidget(self.run_button)
+        layout.addWidget(self.export_button)
         return frame
 
     def _build_export_page(self) -> QWidget:
@@ -351,19 +336,28 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
         layout.addWidget(self._build_criteria())
-        layout.addWidget(self._build_destination())
         right = QSplitter(Qt.Orientation.Vertical)
         right.addWidget(self._build_log())
         right.addWidget(self._build_table_card())
         right.setStretchFactor(1, 1)
         right.setSizes([210, 520])
+        right.setMinimumWidth(px(180))
+        right.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         body = QSplitter(Qt.Orientation.Horizontal)
         body.addWidget(self._build_phases())
         body.addWidget(right)
+        body.addWidget(self._build_prompts())
+        body.setStretchFactor(0, 0)
         body.setStretchFactor(1, 1)
-        body.setSizes([300, 940])
+        body.setStretchFactor(2, 1)
+        body.setSizes([260, 380, 640])
+        self._export_split = body
         layout.addWidget(body, 1)
         return page
+
+    def _build_prompts(self) -> QWidget:
+        self.prompt_column = PromptColumn(self.settings, lambda: save_settings(self.settings))
+        return self.prompt_column
 
     def _build_phases(self) -> QWidget:
         column = QWidget()
@@ -430,6 +424,8 @@ class MainWindow(QMainWindow):
         self.table.setColumnWidth(2, 150)
         for index in range(3, len(HEADERS)):
             self.table.setColumnWidth(index, 110)
+        self.table.setMinimumWidth(0)
+        self.table.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         layout.addWidget(self.table)
         return card
 
@@ -444,7 +440,7 @@ class MainWindow(QMainWindow):
         self.result = None
         self.table.setSortingEnabled(False)
         self.table.setRowCount(0)
-        self.export_button.setEnabled(False)
+        self.export_button.setVisible(False)
         self.session.setText(session_label(None))
         self.progress.setValue(0)
         self.progress_label.setText("Preparando el universo")
@@ -452,7 +448,7 @@ class MainWindow(QMainWindow):
             card.apply(PhaseUpdate(phase=phase, status="pending"))
         self._set_busy(True)
         self._append_log("Empieza el screener.")
-        self.worker = ScreenWorker(criteria, self._destination())
+        self.worker = ScreenWorker(criteria, export_dir())
         self.worker.event_ready.connect(self._on_event)
         self.worker.succeeded.connect(self._on_success)
         self.worker.failed.connect(self._on_failure)
@@ -489,7 +485,7 @@ class MainWindow(QMainWindow):
         self.session.setText(session_label(result.session_date))
         self.progress.setValue(100)
         self.progress_label.setText(f"{len(result.rows)} valores en la hoja")
-        self.export_button.setEnabled(bool(result.rows))
+        self.export_button.setVisible(bool(result.rows))
 
     def _on_failure(self, _message: str) -> None:
         self.progress_label.setText("Interrumpido")
@@ -510,9 +506,14 @@ class MainWindow(QMainWindow):
     def _export_again(self) -> None:
         if self.result is None or self.result.session_date is None:
             return
-        folder = self._destination()
-        csv_path, xlsx_path = write_sheet(self.rows, folder, self.result.session_date)
-        self._append_log(f"Exportación actualizada en {folder}: {csv_path.name} y {xlsx_path.name}")
+        folder = QFileDialog.getExistingDirectory(self, "Destino de la hoja", str(self._export_folder))
+        if not folder:
+            return
+        destination = Path(folder)
+        destination.mkdir(parents=True, exist_ok=True)
+        self._export_folder = destination
+        csv_path, xlsx_path = write_sheet(self.rows, destination, self.result.session_date)
+        self._append_log(f"Exportación actualizada en {destination}: {csv_path.name} y {xlsx_path.name}")
 
     def _criteria_from_form(self) -> ScreenCriteria:
         return ScreenCriteria(
@@ -529,10 +530,8 @@ class MainWindow(QMainWindow):
         self.nasdaq_box.setEnabled(not busy)
         self.cap_input.setEnabled(not busy)
         self.volume_input.setEnabled(not busy)
-        self.destination_edit.setEnabled(not busy)
-        self.browse_button.setEnabled(not busy)
         if busy:
-            self.export_button.setEnabled(False)
+            self.export_button.setVisible(False)
 
     def _show_page(self, name: str) -> None:
         pages = {"dashboard": 0, "export": 1, "simulation": 2, "settings": 3}
@@ -547,6 +546,8 @@ class MainWindow(QMainWindow):
             button.setProperty("active", key == name)
             button.style().unpolish(button)
             button.style().polish(button)
+        if name == "export":
+            QTimer.singleShot(0, self._fit_prompt_column)
 
     def begin_market_updates(self) -> None:
         if self._market_timer is not None:
@@ -558,14 +559,33 @@ class MainWindow(QMainWindow):
         self.refresh_market()
         self.updater.start()
 
+    def _apply_stylesheet(self) -> None:
+        sheet = stylesheet(current_palette())
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(sheet)
+        self.setStyleSheet(sheet)
+
     def _apply_theme(self, theme_id: str) -> None:
         palette = theme_by_id(theme_id)
         use_palette(palette)
-        self.setStyleSheet(stylesheet(palette))
+        self._apply_stylesheet()
         self.settings.theme = palette.id
         save_settings(self.settings)
         self.settings_page.set_current(palette.id)
         self.refresh_button.setIcon(refresh_icon(palette.text))
+        self.dashboard.refresh_theme()
+        self.simulation.refresh_theme()
+        if self.rows:
+            self._fill_table(self.rows)
+
+    def _apply_scale(self, scale: float) -> None:
+        use_scale(scale)
+        self._apply_stylesheet()
+        self.settings.ui_scale = ui_scale()
+        save_settings(self.settings)
+        self.refresh_button.setFixedSize(px(36), px(36))
+        self.settings_page.apply_scale()
         self.dashboard.refresh_theme()
         self.simulation.refresh_theme()
         if self.rows:
@@ -595,21 +615,35 @@ class MainWindow(QMainWindow):
     def _on_market_failed(self, message: str) -> None:
         self.dashboard.set_status(f"No se pudieron actualizar las cotizaciones: {message}")
 
-    def _choose_destination(self) -> None:
-        current = self.destination_edit.text().strip() or str(export_dir())
-        folder = QFileDialog.getExistingDirectory(self, "Destino de la hoja", current)
-        if folder:
-            self.destination_edit.setText(folder)
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        QTimer.singleShot(0, self._fit_prompt_column)
 
-    def _destination(self) -> Path:
-        text = self.destination_edit.text().strip()
-        folder = Path(text) if text else export_dir()
-        folder.mkdir(parents=True, exist_ok=True)
-        return folder
+    def _fit_prompt_column(self) -> None:
+        if self._prompt_fitted:
+            return
+        splitter = getattr(self, "_export_split", None)
+        if splitter is None:
+            return
+        total = splitter.width()
+        if total < 400:
+            return
+        handles = splitter.handleWidth() * max(splitter.count() - 1, 0)
+        available = max(total - handles, 0)
+        phases = splitter.widget(0)
+        phase_width = max(phases.minimumWidth(), phases.sizeHint().width())
+        phase_width = min(phase_width, int(available * 0.28))
+        prompt_width = available // 2
+        middle_width = available - phase_width - prompt_width
+        if middle_width < px(180):
+            middle_width = px(180)
+            prompt_width = max(px(220), available - phase_width - middle_width)
+        splitter.setSizes([phase_width, middle_width, prompt_width])
+        self._prompt_fitted = True
 
     def _set_idle(self) -> None:
         self._set_busy(False)
-        self.export_button.setEnabled(bool(self.rows))
+        self.export_button.setVisible(self.result is not None and bool(self.rows))
 
     def _fill_table(self, rows: list[ScreenRow]) -> None:
         sorting = self.table.isSortingEnabled()

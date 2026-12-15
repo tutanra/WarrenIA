@@ -6,9 +6,11 @@ from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QWidget
 
-from warrenia.ui.theme import current_palette
+from warrenia.ui.theme import current_palette, px
 
-_FOOTER = 30.0
+
+def _footer() -> float:
+    return float(px(30))
 
 
 class CourseChart(QWidget):
@@ -18,8 +20,8 @@ class CourseChart(QWidget):
         self._buy: float | None = None
         self._bought: float | None = None
         self._current: float | None = None
-        self.setMinimumHeight(108)
         self.setStyleSheet("background: transparent;")
+        self.apply_scale()
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
     def set_course(
@@ -35,6 +37,10 @@ class CourseChart(QWidget):
         self._current = current
         self.update()
 
+    def apply_scale(self) -> None:
+        self.setMinimumHeight(px(108))
+        self.update()
+
     def paintEvent(self, event) -> None:  # noqa: N802
         del event
         painter = QPainter(self)
@@ -44,7 +50,7 @@ class CourseChart(QWidget):
             painter.setPen(QColor(current_palette().guide))
             area = self.rect()
             if self._bought is not None or self._current is not None:
-                area.setHeight(max(0, area.height() - int(_FOOTER)))
+                area.setHeight(max(0, area.height() - int(_footer())))
             painter.drawText(area, Qt.AlignmentFlag.AlignCenter, "Sin recorrido")
             self._paint_amounts(painter)
             painter.end()
@@ -56,7 +62,7 @@ class CourseChart(QWidget):
         pad = 6.0
         width = float(self.width())
         height = float(self.height())
-        footer = _FOOTER if self._bought is not None or self._current is not None else 0.0
+        footer = _footer() if self._bought is not None or self._current is not None else 0.0
         plot_bottom = height - pad - footer
 
         def xpos(index: int) -> float:
@@ -93,14 +99,15 @@ class CourseChart(QWidget):
             return
         palette = current_palette()
         font = QFont(painter.font())
-        font.setPixelSize(11)
+        font.setPixelSize(px(11))
         painter.setFont(font)
         width = float(self.width())
         height = float(self.height())
-        area = QRectF(6, height - _FOOTER, width - 12, _FOOTER)
+        footer = _footer()
+        area = QRectF(px(6), height - footer, width - px(12), footer)
         painter.setPen(QColor(palette.muted))
         painter.drawText(
-            QRectF(area.left(), area.top(), area.width(), 14),
+            QRectF(area.left(), area.top(), area.width(), px(14)),
             int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
             f"Compra {_money(self._bought)}",
         )
@@ -112,7 +119,7 @@ class CourseChart(QWidget):
             tone = palette.loss
         painter.setPen(QColor(tone))
         painter.drawText(
-            QRectF(area.left(), area.top() + 14, area.width(), 14),
+            QRectF(area.left(), area.top() + px(14), area.width(), px(14)),
             int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
             f"Actual {_money(self._current)}",
         )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import platform as host_platform
 import shutil
 import subprocess
 import sys
@@ -57,12 +58,23 @@ def is_newer(remote: str, current: str) -> bool:
     return parse_version(remote) > parse_version(current)
 
 
-def choose_asset(assets: tuple[RemoteAsset, ...] | list[RemoteAsset], platform: str) -> RemoteAsset | None:
-    if platform == "win32":
-        matches = [asset for asset in assets if asset.name.endswith("-windows-x64.exe")]
+def choose_asset(
+    assets: tuple[RemoteAsset, ...] | list[RemoteAsset],
+    platform_name: str,
+    machine: str | None = None,
+) -> RemoteAsset | None:
+    arm = _is_arm(machine if machine is not None else host_platform.machine())
+    if platform_name == "win32":
+        suffix = "-windows-arm64.exe" if arm else "-windows-x64.exe"
+        matches = [asset for asset in assets if asset.name.endswith(suffix)]
     else:
-        matches = [asset for asset in assets if asset.name.endswith(".AppImage")]
+        marker = "aarch64.AppImage" if arm else "x86_64.AppImage"
+        matches = [asset for asset in assets if asset.name.endswith(marker)]
     return matches[-1] if matches else None
+
+
+def _is_arm(machine: str) -> bool:
+    return machine.lower() in {"aarch64", "arm64"}
 
 
 def release_from_payload(payload: dict) -> RemoteRelease:
@@ -107,7 +119,7 @@ def fetch_offer(current: str, platform: str | None = None) -> UpdateOffer | None
     release = release_from_payload(response.json())
     if not release.version or not is_newer(release.version, current):
         return None
-    asset = choose_asset(release.assets, platform or sys.platform)
+    asset = choose_asset(release.assets, platform or sys.platform, host_platform.machine())
     if asset is None:
         return None
     return UpdateOffer(release=release, asset=asset, token=token)

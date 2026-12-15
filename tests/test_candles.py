@@ -8,10 +8,12 @@ import pandas as pd
 
 from warrenia.domain.calendar import NY
 from warrenia.simulation.candles import (
+    OVERVIEWS,
     _download,
     _since,
     axis_marks,
     default_interval,
+    overview_label,
     range_allowed,
     range_change,
     to_weekly,
@@ -25,6 +27,23 @@ def test_actual_starts_at_the_purchase_and_fixed_ranges_count_back_from_now() ->
     assert window_start("actual", moment, bought) == bought
     assert window_start("1d", moment, bought) == moment - timedelta(days=1)
     assert window_start("5y", moment, None) == moment - timedelta(days=366 * 5)
+
+
+def test_overview_views_cover_the_long_horizons() -> None:
+    assert OVERVIEWS == (
+        ("1h", "1mo"),
+        ("1d", "6mo"),
+        ("1d", "1y"),
+        ("1wk", "5y"),
+    )
+    assert [overview_label(interval, range_id) for interval, range_id in OVERVIEWS] == [
+        "1 hora · 1 mes",
+        "1 día · 6 meses",
+        "1 día · 1 año",
+        "1 sem · 5 años",
+    ]
+    for interval, range_id in OVERVIEWS:
+        assert range_allowed(interval, range_id)
 
 
 def test_five_minute_candles_stop_at_one_month() -> None:

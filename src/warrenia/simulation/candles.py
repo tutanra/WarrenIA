@@ -12,6 +12,12 @@ from warrenia.domain.calendar import as_ny, expected_last_session
 from warrenia.paths import cache_dir
 
 INTERVALS = (("5m", "5 min"), ("1h", "1 hora"), ("1d", "1 día"), ("1wk", "1 sem"))
+OVERVIEWS = (
+    ("1h", "1mo"),
+    ("1d", "6mo"),
+    ("1d", "1y"),
+    ("1wk", "5y"),
+)
 RANGES = (
     ("actual", "Actual"),
     ("1d", "1 día"),
@@ -50,6 +56,11 @@ def range_allowed(interval: str, range_id: str) -> bool:
 def longest_allowed(interval: str) -> str:
     allowed = [key for key, _label in RANGES if range_allowed(interval, key)]
     return allowed[-1] if allowed else "1d"
+
+
+def overview_label(interval: str, range_id: str) -> str:
+    """Etiqueta corta de una vista fija, por ejemplo «1 hora · 1 mes»."""
+    return f"{dict(INTERVALS)[interval]} · {dict(RANGES)[range_id]}"
 
 
 def default_interval(bought_at: datetime | None, moment: datetime | None = None) -> str:

@@ -3,6 +3,9 @@
 #ifndef MyAppVersion
   #define MyAppVersion "0.1.0"
 #endif
+#ifndef MyAppArch
+  #define MyAppArch "x64"
+#endif
 
 [Setup]
 AppId={{8C4E2A71-6B15-4F0E-9C3A-1A2B3C4D5E6F}
@@ -13,14 +16,15 @@ DefaultDirName={localappdata}\Programs\WarrenIA
 DefaultGroupName=WarrenIA
 DisableProgramGroupPage=yes
 OutputDir=output
-OutputBaseFilename=WarrenIA-Setup-{#MyAppVersion}-windows-x64
+OutputBaseFilename=WarrenIA-Setup-{#MyAppVersion}-windows-{#MyAppArch}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 PrivilegesRequired=lowest
-ArchitecturesAllowed=x64
-ArchitecturesInstallIn64BitMode=x64
+ArchitecturesAllowed={#MyAppArch}
+ArchitecturesInstallIn64BitMode={#MyAppArch}
 UninstallDisplayName=WarrenIA
+SetupIconFile=warrenia.ico
 
 [Languages]
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"

@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import QSizePolicy, QWidget
 
 from warrenia.domain.calendar import as_ny
 from warrenia.domain.sessions import CLOSE, MARKETS, OPEN, day_fraction, session_fraction, session_state
-from warrenia.ui.theme import current_palette
+from warrenia.ui.theme import current_palette, px
 
 _STATE = {
     "open": "Abierto",
@@ -24,12 +24,16 @@ class SessionHours(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self._moment = datetime.now().astimezone()
-        self.setMinimumHeight(58)
         self.setMinimumWidth(0)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.apply_scale()
+
+    def apply_scale(self) -> None:
+        self.setMinimumHeight(px(58))
+        self.update()
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802
-        return QSize(0, 58)
+        return QSize(0, px(58))
 
     def set_moment(self, moment: datetime) -> None:
         self._moment = moment
@@ -45,7 +49,7 @@ class SessionHours(QWidget):
         open_at = session_fraction(OPEN)
         close_at = session_fraction(CLOSE)
         clock = as_ny(self._moment).strftime("%H:%M")
-        gap = 18.0
+        gap = float(px(18))
         count = len(MARKETS)
         column_width = max((float(self.width()) - gap * (count - 1)) / count, 1)
         for index, name in enumerate(MARKETS):
@@ -76,30 +80,30 @@ class SessionHours(QWidget):
         origin: float,
         width: float,
     ) -> None:
-        label_width = 108.0
-        track_left = origin + label_width + 8
-        track_right = max(origin + width - 4, track_left + 1)
+        label_width = float(px(108))
+        track_left = origin + label_width + px(8)
+        track_right = max(origin + width - px(4), track_left + 1)
         track_width = track_right - track_left
         center = self.height() * 0.56
-        track_height = 8.0
+        track_height = float(px(8))
 
         name_font = QFont(painter.font())
-        name_font.setPixelSize(13)
+        name_font.setPixelSize(px(13))
         name_font.setBold(True)
         painter.setFont(name_font)
         painter.setPen(QColor(palette.text))
         painter.drawText(
-            QRectF(origin, 4, label_width, 18),
+            QRectF(origin, px(4), label_width, px(18)),
             int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
             name,
         )
         state_font = QFont(painter.font())
-        state_font.setPixelSize(11)
+        state_font.setPixelSize(px(11))
         state_font.setBold(False)
         painter.setFont(state_font)
         painter.setPen(QColor(palette.gain if state == "open" else palette.muted))
         painter.drawText(
-            QRectF(origin, 22, label_width, 16),
+            QRectF(origin, px(22), label_width, px(16)),
             int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
             _STATE[state],
         )
@@ -121,28 +125,28 @@ class SessionHours(QWidget):
         )
 
         hour_font = QFont(state_font)
-        hour_font.setPixelSize(10)
+        hour_font.setPixelSize(px(10))
         painter.setFont(hour_font)
         painter.setPen(QColor(palette.muted))
-        self._place(painter, "9:30", track_left + open_at * track_width, center + 8, track_left, track_right)
-        self._place(painter, "16:00", track_left + close_at * track_width, center + 8, track_left, track_right)
+        self._place(painter, "9:30", track_left + open_at * track_width, center + px(8), track_left, track_right)
+        self._place(painter, "16:00", track_left + close_at * track_width, center + px(8), track_left, track_right)
 
         marker_x = track_left + min(max(mark, 0.0), 1.0) * track_width
         color = QColor(palette.accent if state == "open" else palette.text)
         painter.setPen(QPen(color, 1.6))
-        painter.drawLine(QPointF(marker_x, center - 12), QPointF(marker_x, center + 6))
+        painter.drawLine(QPointF(marker_x, center - px(12)), QPointF(marker_x, center + px(6)))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(color)
         painter.drawEllipse(QPointF(marker_x, center), 4.5, 4.5)
         painter.setPen(color)
         painter.setFont(state_font)
-        self._place(painter, clock, marker_x, 1, track_left, track_right)
+        self._place(painter, clock, marker_x, float(px(1)), track_left, track_right)
 
     def _place(self, painter: QPainter, text: str, center: float, top: float, left: float, right: float) -> None:
-        width = float(painter.fontMetrics().horizontalAdvance(text) + 2)
+        width = float(painter.fontMetrics().horizontalAdvance(text) + px(2))
         origin = min(max(center - width / 2, left), max(right - width, left))
         painter.drawText(
-            QRectF(origin, top, width, 14),
+            QRectF(origin, top, width, px(14)),
             int(Qt.AlignmentFlag.AlignCenter),
             text,
         )

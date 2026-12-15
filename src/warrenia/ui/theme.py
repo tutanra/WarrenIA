@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 
@@ -279,6 +280,10 @@ _COLOR_FIELDS = (
 )
 
 _current: Palette | None = None
+_scale = 1.0
+_MIN_SCALE = 0.8
+_MAX_SCALE = 1.5
+_PX = re.compile(r"(\d+(?:\.\d+)?)px")
 
 
 def theme_by_id(theme_id: str) -> Palette:
@@ -297,11 +302,35 @@ def current_palette() -> Palette:
     return _current if _current is not None else THEMES[0]
 
 
+def ui_scale() -> float:
+    return _scale
+
+
+def normalize_scale(value: object) -> float:
+    """Escala entre 80 % y 150 %. Cualquier otro valor vuelve al 100 %."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 1.0
+    number = float(value)
+    if number != number or number < _MIN_SCALE or number > _MAX_SCALE:
+        return 1.0
+    return number
+
+
+def use_scale(value: float) -> None:
+    global _scale
+    _scale = normalize_scale(value)
+
+
+def px(value: float) -> int:
+    """Píxeles según la escala de la interfaz. Un píxel no baja de 1."""
+    return max(1, round(float(value) * _scale))
+
+
 def stylesheet(palette: Palette) -> str:
     css = _TEMPLATE
     for key in sorted(_COLOR_FIELDS, key=len, reverse=True):
         css = css.replace("{" + key + "}", getattr(palette, key))
-    return css
+    return _PX.sub(lambda match: f"{px(float(match.group(1)))}px", css)
 
 
 _TEMPLATE = """
@@ -315,7 +344,7 @@ QMainWindow, QWidget#root {
 }
 QFrame#header {
     background: {window};
-    border-bottom: 1px solid {line};
+    border: none;
 }
 QFrame#criteria, QFrame#clockStrip {
     background: {card};
@@ -336,7 +365,7 @@ QFrame#phaseCard[phase="done"] {
 QFrame#phaseCard[phase="error"] {
     border-color: {loss};
 }
-QFrame#logCard, QFrame#tableCard, QFrame#courseCard, QFrame#detailCard, QFrame#themeCard {
+QFrame#logCard, QFrame#tableCard, QFrame#promptCard, QFrame#courseCard, QFrame#detailCard, QFrame#themeCard {
     background: {card};
     border: 1px solid {line};
     border-radius: 10px;
@@ -348,6 +377,14 @@ QFrame#courseCard[tone="loss"] {
     background: {loss_soft};
 }
 QFrame#courseCard[selected="true"], QFrame#themeCard[selected="true"] {
+    border: 2px solid {accent};
+}
+QFrame#overviewCard {
+    background: transparent;
+    border: 1px solid {line};
+    border-radius: 8px;
+}
+QFrame#overviewCard[selected="true"] {
     border: 2px solid {accent};
 }
 QLabel#title {
@@ -378,6 +415,19 @@ QPlainTextEdit {
     color: {text};
     font-family: Consolas, "Cascadia Mono", monospace;
     font-size: 12px;
+}
+QListWidget {
+    background: {window};
+    border: none;
+    color: {text};
+    outline: none;
+}
+QListWidget::item {
+    padding: 4px 2px;
+}
+QListWidget::item:selected {
+    background: {selection};
+    color: {selection_text};
 }
 QProgressBar {
     background: {window};
@@ -448,13 +498,36 @@ QPushButton#icon {
     min-width: 36px;
     max-width: 36px;
 }
-QLineEdit, QDateEdit, QTimeEdit, QDoubleSpinBox {
+QLineEdit, QDateEdit, QTimeEdit, QDoubleSpinBox, QComboBox {
     background: {input};
     border: 1px solid {line};
     border-radius: 6px;
     padding: 4px 8px;
     color: {text};
     min-height: 24px;
+}
+QComboBox:hover {
+    border-color: {accent};
+}
+QComboBox::drop-down {
+    border: none;
+    width: 22px;
+}
+QComboBox QAbstractItemView {
+    background: {card};
+    color: {text};
+    selection-background-color: {selection};
+    selection-color: {selection_text};
+    outline: none;
+    border: 1px solid {line};
+}
+QDialog, QMessageBox, QInputDialog {
+    background: {window};
+    color: {text};
+}
+QDialog QLabel, QMessageBox QLabel, QInputDialog QLabel {
+    color: {text};
+    background: transparent;
 }
 QStackedWidget#pages, QWidget#page {
     background: {window};

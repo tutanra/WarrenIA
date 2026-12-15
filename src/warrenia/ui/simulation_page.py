@@ -29,10 +29,12 @@ from warrenia.domain.calendar import as_ny
 from warrenia.paths import cache_dir, portfolio_path
 from warrenia.simulation.candles import (
     INTERVALS,
+    OVERVIEWS,
     RANGES,
     default_interval,
     load_candles,
     longest_allowed,
+    overview_label,
     range_allowed,
     range_change,
 )
@@ -44,7 +46,7 @@ from warrenia.simulation.sheet import ImportedQuote
 from warrenia.simulation.when import order_clock
 from warrenia.ui.candle_chart import CandleChart
 from warrenia.ui.course_chart import CourseChart
-from warrenia.ui.theme import current_palette
+from warrenia.ui.theme import current_palette, px
 
 
 class _CompactAmount(QDoubleSpinBox):
@@ -86,6 +88,27 @@ class _CandleWorker(QThread):
         self.finished_ok.emit(self.token, frame, note, "")
 
 
+class _OverviewWorker(QThread):
+    finished_ok = pyqtSignal(int, object)
+
+    def __init__(self, token: int, symbol: str, bought_at: datetime | None) -> None:
+        super().__init__()
+        self.token = token
+        self.symbol = symbol
+        self.bought_at = bought_at
+
+    def run(self) -> None:
+        loaded: list[tuple[object, str]] = []
+        for interval, range_id in OVERVIEWS:
+            try:
+                frame, _note = load_candles(self.symbol, interval, range_id, self.bought_at)
+            except Exception:
+                loaded.append((None, "No se pudieron cargar las velas."))
+                continue
+            loaded.append((frame, ""))
+        self.finished_ok.emit(self.token, loaded)
+
+
 class _QuoteWorker(QThread):
     finished_ok = pyqtSignal(object)
     failed = pyqtSignal(str)
@@ -119,6 +142,9 @@ class SimulationPage(QWidget):
         self._candle_token = 0
         self._candle_key: tuple[str, str, str] | None = None
         self._candle_worker: _CandleWorker | None = None
+        self._overview_token = 0
+        self._overview_key: str | None = None
+        self._overview_worker: _OverviewWorker | None = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
@@ -261,6 +287,18 @@ class SimulationPage(QWidget):
         controls.addWidget(self.range_move)
         self._fit_range()
         self.detail_chart = CandleChart()
+        chart_row = QHBoxLayout()
+        chart_row.setSpacing(8)
+        chart_row.addWidget(self.detail_chart, 1)
+        overviews = QVBoxLayout()
+        overviews.setSpacing(6)
+        self._overviews: list[_OverviewSlot] = []
+        for interval, range_id in OVERVIEWS:
+            slot = _OverviewSlot(interval, range_id)
+            slot.clicked.connect(self._choose_overview)
+            self._overviews.append(slot)
+            overviews.addWidget(slot, 1)
+        chart_row.addLayout(overviews)
         self.detail_facts = QWidget()
         grid = QGridLayout(self.detail_facts)
         grid.setContentsMargins(0, 4, 0, 0)
@@ -293,7 +331,7 @@ class SimulationPage(QWidget):
         layout.addLayout(head)
         layout.addWidget(self.detail_situation)
         layout.addLayout(controls)
-        layout.addWidget(self.detail_chart, 1)
+        layout.addLayout(chart_row, 1)
         layout.addWidget(self.detail_facts)
         self.detail.hide()
         return self.detail
@@ -375,6 +413,9 @@ class SimulationPage(QWidget):
         self._paint_detail()
 
     def refresh_theme(self) -> None:
+        self.detail_chart.apply_scale()
+        for slot in self._overviews:
+            slot.apply_scale()
         self._show(self._rows)
 
     def _toggle_purchase_amount(self, checked: bool) -> None:
@@ -443,7 +484,9 @@ class SimulationPage(QWidget):
         percent = total / contribution * 100 if contribution else 0
         color = _tone_color(total)
         self.summary.setText(f"Resultado {total:+,.2f} USD · {percent:+.2f}%")
-        self.summary.setStyleSheet(f"color: {color}; background: transparent; font-size: 18px; font-weight: 600;")
+        self.summary.setStyleSheet(
+            f"color: {color}; background: transparent; font-size: {px(18)}px; font-weight: 600;"
+        )
 
     def _paint_detail(self) -> None:
         row = next((item for item in self._rows if item.symbol == self._selected), None)
@@ -462,7 +505,7 @@ class SimulationPage(QWidget):
         change = "—" if row.result_pct is None else f"{row.result_pct:+.2f}%"
         self.detail_change.setText(change)
         self.detail_change.setStyleSheet(
-            f"color: {result_color}; background: transparent; font-size: 22px; font-weight: 700;"
+            f"color: {result_color}; background: transparent; font-size: {px(22)}px; font-weight: 700;"
         )
         self.detail_situation.setText(row.situation)
         values = {
@@ -484,6 +527,9 @@ class SimulationPage(QWidget):
                 label.setStyleSheet(f"color: {result_color}; background: transparent; font-weight: 600;")
             else:
                 label.setStyleSheet(f"color: {palette.text}; background: transparent;")
+        if row.symbol != self._overview_key:
+            self._reload_overviews(row)
+        self._mark_overview()
         key = (row.symbol, self._interval, self._chart_range)
         if key != self._candle_key:
             self._reload_candles(row)
@@ -523,6 +569,7 @@ class SimulationPage(QWidget):
     def _choose_interval(self, key: str) -> None:
         self._interval = key
         self._fit_range()
+        self._mark_overview()
         row = next((item for item in self._rows if item.symbol == self._selected), None)
         if row is not None:
             self._reload_candles(row)
@@ -531,9 +578,49 @@ class SimulationPage(QWidget):
         if not range_allowed(self._interval, key):
             return
         self._chart_range = key
+        self._mark_overview()
         row = next((item for item in self._rows if item.symbol == self._selected), None)
         if row is not None:
             self._reload_candles(row)
+
+    def _choose_overview(self, interval: str, range_id: str) -> None:
+        if not range_allowed(interval, range_id):
+            return
+        self._interval = interval
+        self._chart_range = range_id
+        self._fit_range()
+        self._check(self._interval_buttons, self._interval)
+        self._check(self._range_buttons, self._chart_range)
+        self._mark_overview()
+        row = next((item for item in self._rows if item.symbol == self._selected), None)
+        if row is not None:
+            self._reload_candles(row)
+
+    def _mark_overview(self) -> None:
+        for slot in self._overviews:
+            slot.set_selected(slot.interval == self._interval and slot.range_id == self._chart_range)
+
+    def _reload_overviews(self, row: Valuation) -> None:
+        self._overview_key = row.symbol
+        self._overview_token += 1
+        token = self._overview_token
+        for slot in self._overviews:
+            slot.show_loading()
+        worker = _OverviewWorker(token, row.symbol, row.buy_at)
+        worker.finished_ok.connect(self._on_overviews)
+        self._overview_worker = worker
+        worker.start()
+
+    def _on_overviews(self, token: int, payload: object) -> None:
+        if token != self._overview_token or not isinstance(payload, list):
+            return
+        row = next((item for item in self._rows if item.symbol == self._overview_key), None)
+        buy = None if row is None else row.buy_price
+        current = None if row is None else row.current_price
+        for slot, item in zip(self._overviews, payload):
+            frame, error = item
+            slot.show_candles(frame, error, buy, current)
+        self._mark_overview()
 
     def _fit_range(self) -> None:
         for key, button in self._range_buttons.items():
@@ -617,6 +704,84 @@ def _series_for(row: Valuation) -> list[float]:
     return position_course(closes, row.buy_price, row.current_price)
 
 
+class _OverviewSlot(QFrame):
+    clicked = pyqtSignal(str, str)
+
+    def __init__(self, interval: str, range_id: str) -> None:
+        super().__init__()
+        self.interval = interval
+        self.range_id = range_id
+        self._percent: float | None = None
+        self._has_change = False
+        self.setObjectName("overviewCard")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(6, 4, 6, 4)
+        layout.setSpacing(1)
+        self.caption = QLabel(overview_label(interval, range_id))
+        self.caption.setObjectName("muted")
+        self.change = QLabel("—")
+        self.change.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.chart = CandleChart(compact=True)
+        layout.addWidget(self.caption)
+        layout.addWidget(self.change)
+        layout.addWidget(self.chart, 1)
+        for child in self.findChildren(QWidget):
+            child.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.apply_scale()
+
+    def apply_scale(self) -> None:
+        self.setFixedWidth(px(148))
+        self.chart.apply_scale()
+        self._paint_change()
+
+    def show_loading(self) -> None:
+        self._has_change = False
+        self._percent = None
+        self.chart.set_status("…")
+        self._paint_change()
+
+    def show_candles(self, frame: object, error: str, buy: float | None, current: float | None) -> None:
+        if error or frame is None or getattr(frame, "empty", True):
+            self._has_change = False
+            self._percent = None
+            self.chart.set_status("Sin velas")
+            self._paint_change()
+            return
+        change = range_change(frame, self.range_id, buy, current)
+        if change is None:
+            self._has_change = False
+            self._percent = None
+        else:
+            self._has_change = True
+            _diff, self._percent = change
+        self._paint_change()
+        self.chart.set_candles(frame, buy, "", self.interval, self.range_id)
+
+    def set_selected(self, selected: bool) -> None:
+        self.setProperty("selected", selected)
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def _paint_change(self) -> None:
+        if not self._has_change or self._percent is None:
+            self.change.setText("—")
+            self.change.setStyleSheet(
+                f"color: {current_palette().muted}; background: transparent; font-size: {px(11)}px;"
+            )
+            return
+        self.change.setText(f"{self._percent:+.1f}%")
+        self.change.setStyleSheet(
+            f"color: {_tone_color(self._percent)}; background: transparent; font-size: {px(11)}px; font-weight: 700;"
+        )
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self.interval, self.range_id)
+        super().mousePressEvent(event)
+
+
 class _CourseCard(QFrame):
     clicked = pyqtSignal(str)
 
@@ -625,7 +790,7 @@ class _CourseCard(QFrame):
         self.symbol = row.symbol
         self.setObjectName("courseCard")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setMinimumSize(180, 156)
+        self.setMinimumSize(px(180), px(156))
         if row.result is not None and row.result > 0:
             tone = "gain"
         elif row.result is not None and row.result < 0:
@@ -640,11 +805,13 @@ class _CourseCard(QFrame):
         symbol = QLabel(row.symbol)
         palette = current_palette()
         symbol.setStyleSheet(
-            f"font-size: 16px; font-weight: 700; background: transparent; color: {palette.text};"
+            f"font-size: {px(16)}px; font-weight: 700; background: transparent; color: {palette.text};"
         )
         change = QLabel("—" if row.result_pct is None else f"{row.result_pct:+.2f}%")
         color = _tone_color(row.result)
-        change.setStyleSheet(f"color: {color}; font-size: 18px; font-weight: 700; background: transparent;")
+        change.setStyleSheet(
+            f"color: {color}; font-size: {px(18)}px; font-weight: 700; background: transparent;"
+        )
         head.addWidget(symbol)
         head.addStretch(1)
         head.addWidget(change)
