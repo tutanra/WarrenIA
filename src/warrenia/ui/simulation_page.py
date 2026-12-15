@@ -45,6 +45,7 @@ from warrenia.simulation.portfolio import Portfolio, Valuation, load_portfolio, 
 from warrenia.simulation.sheet import ImportedQuote
 from warrenia.simulation.when import order_clock
 from warrenia.ui.candle_chart import CandleChart
+from warrenia.ui.icons import chart_fit_icon
 from warrenia.ui.course_chart import CourseChart
 from warrenia.ui.theme import current_palette, px
 
@@ -139,6 +140,7 @@ class SimulationPage(QWidget):
         self._selected: str | None = None
         self._interval = "1d"
         self._chart_range = "actual"
+        self._chart_expanded = False
         self._candle_token = 0
         self._candle_key: tuple[str, str, str] | None = None
         self._candle_worker: _CandleWorker | None = None
@@ -286,18 +288,21 @@ class SimulationPage(QWidget):
         self.range_move.setToolTip("Diferencia del precio de la acción en el rango seleccionado.")
         controls.addWidget(self.range_move)
         self._fit_range()
-        self.detail_chart = CandleChart()
+        self.detail_chart = CandleChart(expandable=True)
+        self.detail_chart.fit_requested.connect(self._toggle_chart_fit)
         chart_row = QHBoxLayout()
         chart_row.setSpacing(8)
         chart_row.addWidget(self.detail_chart, 1)
         overviews = QVBoxLayout()
         overviews.setSpacing(6)
+        self._overview_column = overviews
         self._overviews: list[_OverviewSlot] = []
         for interval, range_id in OVERVIEWS:
             slot = _OverviewSlot(interval, range_id)
             slot.clicked.connect(self._choose_overview)
             self._overviews.append(slot)
-            overviews.addWidget(slot, 1)
+            overviews.addWidget(slot)
+        overviews.addStretch(1)
         chart_row.addLayout(overviews)
         self.detail_facts = QWidget()
         grid = QGridLayout(self.detail_facts)
@@ -333,8 +338,21 @@ class SimulationPage(QWidget):
         layout.addLayout(controls)
         layout.addLayout(chart_row, 1)
         layout.addWidget(self.detail_facts)
+        self._sync_chart_fit()
         self.detail.hide()
         return self.detail
+
+    def _toggle_chart_fit(self) -> None:
+        self._chart_expanded = not self._chart_expanded
+        self._sync_chart_fit()
+
+    def _sync_chart_fit(self) -> None:
+        self.detail_facts.setVisible(not self._chart_expanded)
+        expanded = self._chart_expanded
+        self.detail_chart.set_fit(
+            chart_fit_icon(current_palette().muted, expanded),
+            "Restaurar la gráfica" if expanded else "Ampliar la gráfica",
+        )
 
     def _buy(self) -> None:
         if self._running():
@@ -414,6 +432,7 @@ class SimulationPage(QWidget):
 
     def refresh_theme(self) -> None:
         self.detail_chart.apply_scale()
+        self._sync_chart_fit()
         for slot in self._overviews:
             slot.apply_scale()
         self._show(self._rows)
@@ -715,7 +734,7 @@ class _OverviewSlot(QFrame):
         self._has_change = False
         self.setObjectName("overviewCard")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 4, 6, 4)
         layout.setSpacing(1)
@@ -735,6 +754,18 @@ class _OverviewSlot(QFrame):
         self.setFixedWidth(px(148))
         self.chart.apply_scale()
         self._paint_change()
+        self._fit_to_chart()
+
+    def _fit_to_chart(self) -> None:
+        """Alto justo para la leyenda y la gráfica, sin estirar si sobra sitio."""
+        layout = self.layout()
+        margins = layout.contentsMargins()
+        spacing = layout.spacing()
+        height = margins.top() + margins.bottom() + spacing * 2
+        height += self.caption.sizeHint().height()
+        height += self.change.sizeHint().height()
+        height += self.chart.minimumHeight()
+        self.setFixedHeight(height)
 
     def show_loading(self) -> None:
         self._has_change = False

@@ -6,7 +6,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from warrenia.dashboard.model import MarketBook, MarketQuote
+from warrenia.dashboard.model import IndexLevel, MarketBook, MarketQuote
 from warrenia.paths import market_path
 
 
@@ -26,6 +26,10 @@ def save_market_book(book: MarketBook, path: Path | None = None) -> None:
             }
             for quote in sorted(book.quotes.values(), key=lambda item: item.symbol)
         ],
+        "indexes": {
+            key: {"price": level.price, "change_pct": level.change_pct}
+            for key, level in sorted(book.indexes.items())
+        },
     }
     file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
@@ -51,8 +55,27 @@ def load_market_book(path: Path | None = None) -> MarketBook | None:
                 market_cap=float(row.get("market_cap") or 0),
                 markets=frozenset(str(item) for item in row.get("markets") or []),
             )
+        indexes = _load_indexes(payload.get("indexes"))
     except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError):
         return None
     if updated.tzinfo is None:
         return None
-    return MarketBook(updated_at=updated, quotes=quotes)
+    return MarketBook(updated_at=updated, quotes=quotes, indexes=indexes)
+
+
+def _load_indexes(raw: object) -> dict[str, IndexLevel]:
+    if not isinstance(raw, dict):
+        return {}
+    indexes: dict[str, IndexLevel] = {}
+    for key, row in raw.items():
+        if key not in {"dow", "nasdaq"} or not isinstance(row, dict):
+            continue
+        try:
+            price = float(row["price"])
+            change = float(row["change_pct"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if price <= 0:
+            continue
+        indexes[str(key)] = IndexLevel(price=price, change_pct=change)
+    return indexes

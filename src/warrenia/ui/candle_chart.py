@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import pandas as pd
-from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import QColor, QFont, QPainter, QPen
-from PyQt6.QtWidgets import QWidget
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QIcon, QPainter, QPen
+from PyQt6.QtWidgets import QPushButton, QWidget
 
 from warrenia.simulation.candles import axis_marks
 from warrenia.ui.theme import current_palette, px
 
 
 class CandleChart(QWidget):
-    def __init__(self, compact: bool = False) -> None:
+    fit_requested = pyqtSignal()
+
+    def __init__(self, compact: bool = False, expandable: bool = False) -> None:
         super().__init__()
         self._compact = compact
         self._frame = pd.DataFrame()
@@ -21,8 +23,41 @@ class CandleChart(QWidget):
         self._caption = ""
         self._interval = "1d"
         self._range = "actual"
+        self.fit_button: QPushButton | None = None
+        if expandable:
+            button = QPushButton(self)
+            button.setObjectName("chartFit")
+            button.setFlat(True)
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(self.fit_requested.emit)
+            self.fit_button = button
         self.setStyleSheet("background: transparent;")
         self.apply_scale()
+
+    def set_fit(self, icon: QIcon, tip: str) -> None:
+        if self.fit_button is None:
+            return
+        self.fit_button.setIcon(icon)
+        self.fit_button.setIconSize(QSize(px(14), px(14)))
+        self.fit_button.setToolTip(tip)
+        self._place_fit_button()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._place_fit_button()
+
+    def _place_fit_button(self) -> None:
+        button = self.fit_button
+        if button is None:
+            return
+        side = px(22)
+        margin = px(4)
+        button.setFixedSize(side, side)
+        button.setIconSize(QSize(px(14), px(14)))
+        # Esquina superior de la zona de precios, a la izquierda del eje.
+        button.move(max(margin, self.width() - px(56) - side - margin), margin)
+        button.raise_()
 
     def apply_scale(self) -> None:
         if self._compact:
@@ -30,6 +65,7 @@ class CandleChart(QWidget):
             self.setMinimumWidth(0)
         else:
             self.setMinimumHeight(px(220))
+        self._place_fit_button()
         self.update()
 
     def set_status(self, text: str) -> None:

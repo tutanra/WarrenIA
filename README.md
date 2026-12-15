@@ -8,7 +8,7 @@ La ventana abre en el panel y tiene cuatro apartados: Dashboard, Exportación, S
 
 Muestra la hora de Nueva York y la local, y el estado de la sesión de contado (9:30 a 16:00, hora de Nueva York): antes de abrir, abierto, cerrado o fin de semana.
 
-Cada mercado tiene su mapa. El tamaño de cada cuadro es la capitalización y el color, la variación del día. El mapa incluye las 200 de mayor capitalización, con la variación ponderada por capitalización y el balance de subidas y bajadas.
+Cada mercado tiene su mapa. El tamaño de cada cuadro es la capitalización y el color, la variación del día. El mapa incluye las 200 de mayor capitalización, con el balance de subidas y bajadas. Arriba a la derecha, el nivel del índice queda a la izquierda de su variación del día.
 
 Al arrancar, y cada cinco minutos, descarga las cotizaciones. El botón de actualizar de Exportación pide la misma descarga para el panel y para los precios de la simulación. Si ya hay datos en caché, el panel se pinta con ellos antes de que llegue la descarga nueva.
 
@@ -22,7 +22,7 @@ El cierre es la última vela diaria ya cerrada en Nueva York. Si el mercado sigu
 
 La ventana muestra cada fase: universo, capitalización, histórico, indicadores, resultados y exportación. Al terminar, la hoja queda en `exports/` en CSV y Excel, con la fecha de sesión en el nombre. El botón **Exportar** deja otra copia en la carpeta que elijas. La segunda ejecución reutiliza el histórico guardado en `cache/`.
 
-A la derecha hay una columna de prompts para analizar esa hoja con una IA. Se pueden añadir, renombrar y borrar plantillas. La plantilla por defecto queda siempre al final y se puede editar. **Copiar** lleva el texto al portapapeles.
+A la derecha hay una columna de prompts para analizar esa hoja con una IA. Se pueden añadir, renombrar y borrar plantillas. La plantilla por defecto queda siempre al final y se puede editar. El icono de copiar lleva el texto al portapapeles.
 
 ## Simulación
 
@@ -40,7 +40,7 @@ Elige el tema y la escala de la interfaz. Hay cuatro temas oscuros (Grafito, Med
 
 - Universo, cotizaciones del panel y calendario de resultados: API pública de [Nasdaq](https://www.nasdaq.com/market-activity/stocks/screener).
 - Componentes del Dow Jones: tabla pública de Slickcharts, con Wikipedia y una lista de reserva si esa página cambia.
-- Histórico diario del screener y velas de la simulación: Yahoo Finance.
+- Histórico diario del screener, velas de la simulación y nivel de Dow Jones y Nasdaq Composite: Yahoo Finance.
 
 ## Uso
 

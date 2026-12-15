@@ -61,8 +61,12 @@ def test_prompt_column_edits_text_and_locks_the_default() -> None:
     assert column.delete_button.isEnabled()
     column.editor.setPlainText("otra vez")
     assert settings.prompts == [("Corta", "otra vez")]
+    assert column.copy_button.text() == ""
+    assert not column.copy_button.icon().isNull()
     column.copy_button.click()
     assert app.clipboard().text() == "otra vez"
+    assert column.copy_button.text() == ""
+    assert column.copy_button.toolTip() == "Copiado"
     assert saved
     column.close()
     app.processEvents()

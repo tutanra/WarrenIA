@@ -66,6 +66,12 @@ def test_window_opens_with_the_default_screen() -> None:
         "1 día · 1 año",
         "1 sem · 5 años",
     ]
+    column = window.simulation._overview_column
+    assert column.stretch(column.count() - 1) > 0
+    for index, slot in enumerate(window.simulation._overviews):
+        assert column.stretch(index) == 0
+        assert slot.minimumHeight() == slot.maximumHeight()
+        assert slot.minimumHeight() > slot.chart.minimumHeight()
     window.simulation._overviews[3].clicked.emit("1wk", "5y")
     assert window.simulation._interval == "1wk"
     assert window.simulation._chart_range == "5y"
@@ -73,6 +79,15 @@ def test_window_opens_with_the_default_screen() -> None:
     assert window.simulation._range_buttons["5y"].isChecked()
     assert window.simulation._overviews[3].property("selected")
     assert window.simulation._interval_buttons["1h"].text() == "1 hora"
+    fit = window.simulation.detail_chart.fit_button
+    assert fit is not None
+    assert fit.toolTip() == "Ampliar la gráfica"
+    assert not window.simulation.detail_facts.isHidden()
+    fit.click()
+    assert window.simulation.detail_facts.isHidden()
+    assert fit.toolTip() == "Restaurar la gráfica"
+    fit.click()
+    assert not window.simulation.detail_facts.isHidden()
     window.simulation._chart_range = "5y"
     window.simulation._choose_interval("1h")
     assert window.simulation._chart_range == "1y"

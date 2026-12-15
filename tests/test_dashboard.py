@@ -8,10 +8,13 @@ from zoneinfo import ZoneInfo
 
 from warrenia.dashboard.heat import heat_rgb
 from warrenia.dashboard.model import (
+    IndexLevel,
+    MarketBook,
     MarketQuote,
     assemble_book,
     cap_weighted_change,
     clean_company_name,
+    index_from_yahoo,
     parse_percent,
     parse_screener_row,
 )
@@ -97,6 +100,21 @@ def test_live_quote_replaces_the_stale_screener_price() -> None:
     assert quote.markets == frozenset({"nasdaq"})
 
 
+def test_yahoo_index_keeps_level_and_day_change() -> None:
+    level = index_from_yahoo(
+        {
+            "chart": {
+                "result": [
+                    {"meta": {"regularMarketPrice": 48117.33, "regularMarketChangePercent": -0.788}},
+                ]
+            }
+        }
+    )
+    assert level == IndexLevel(48117.33, -0.788)
+    assert index_from_yahoo({}) is None
+    assert index_from_yahoo({"chart": {"result": [{"meta": {"regularMarketPrice": "N/A"}}]}}) is None
+
+
 def test_cap_weighted_change_uses_the_larger_company() -> None:
     small = MarketQuote("S", "Small", 10, 10, 100, frozenset({"dow"}))
     large = MarketQuote("L", "Large", 10, -10, 300, frozenset({"dow"}))
@@ -146,6 +164,50 @@ def test_market_book_roundtrip(tmp_path) -> None:
     assert loaded is not None
     assert loaded.quotes["MSFT"].price == 400.5
     assert loaded.quotes["MSFT"].markets == frozenset({"dow", "nasdaq"})
+    assert loaded.indexes == {}
+    saved = MarketBook(
+        updated_at=_now(),
+        quotes={"MSFT": quote},
+        indexes={"dow": IndexLevel(48117.33, -0.79), "nasdaq": IndexLevel(23316.9, 0.03)},
+    )
+    save_market_book(saved, path)
+    again = load_market_book(path)
+    assert again is not None
+    assert again.indexes["dow"] == IndexLevel(48117.33, -0.79)
+    assert again.indexes["nasdaq"].price == 23316.9
+
+
+def test_index_level_sits_left_of_its_change() -> None:
+    import pytest
+
+    pytest.importorskip("PyQt6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6.QtWidgets import QApplication
+
+    from warrenia.ui.dashboard_page import DashboardPage
+
+    app = QApplication.instance() or QApplication([])
+    page = DashboardPage()
+    quote = MarketQuote("AAPL", "Apple", 100, 1.5, 1_000, frozenset({"dow", "nasdaq"}))
+    page.set_book(MarketBook(updated_at=_now(), quotes={"AAPL": quote}))
+    assert page.dow_level.isHidden()
+    assert page.dow_change.text() == "+1.50%"
+    page.set_book(
+        MarketBook(
+            updated_at=_now(),
+            quotes={"AAPL": quote},
+            indexes={"dow": IndexLevel(48117.33, -0.79), "nasdaq": IndexLevel(23316.9, 0.03)},
+        )
+    )
+    assert page.dow_level.text() == "48,117.33"
+    assert page.dow_change.text() == "-0.79%"
+    assert page.nasdaq_level.text() == "23,316.90"
+    assert page.nasdaq_change.text() == "+0.03%"
+    header = page.dow_level.parentWidget().layout().itemAt(0).layout()
+    shown = [header.itemAt(index).widget() for index in range(header.count())]
+    assert shown.index(page.dow_level) < shown.index(page.dow_change)
+    page.close()
+    app.processEvents()
 
 
 def test_window_opens_on_the_dashboard() -> None:

@@ -498,6 +498,19 @@ QPushButton#icon {
     min-width: 36px;
     max-width: 36px;
 }
+QPushButton#chartFit {
+    background: transparent;
+    border: none;
+    border-radius: 4px;
+    padding: 0;
+    min-width: 0;
+    max-width: none;
+    font-weight: 400;
+}
+QPushButton#chartFit:hover {
+    background: {accent_soft};
+    border: none;
+}
 QLineEdit, QDateEdit, QTimeEdit, QDoubleSpinBox, QComboBox {
     background: {input};
     border: 1px solid {line};

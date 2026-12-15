@@ -70,6 +70,32 @@ def test_cash_session_marks_the_new_york_day() -> None:
     assert session_state(weekend) == "weekend"
 
 
+def test_session_strip_leaves_room_under_the_current_mark() -> None:
+    import os
+
+    import pytest
+
+    pytest.importorskip("PyQt6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6.QtGui import QImage, QPainter
+    from PyQt6.QtWidgets import QApplication
+
+    from warrenia.ui.session_hours import SessionHours
+    from warrenia.ui.theme import px
+
+    app = QApplication.instance() or QApplication([])
+    strip = SessionHours()
+    strip.set_moment(datetime(2026, 12, 15, 16, 7, tzinfo=ZoneInfo("Europe/Madrid")))
+    assert strip.minimumHeight() == px(84)
+    strip.resize(960, strip.minimumHeight())
+    image = QImage(strip.size(), QImage.Format.Format_ARGB32_Premultiplied)
+    painter = QPainter(image)
+    strip.render(painter)
+    painter.end()
+    assert image.width() == 960
+    app.processEvents()
+
+
 def test_clocks_show_new_york_and_the_local_zone() -> None:
     moment = datetime(2026, 12, 14, 16, 7, 5, tzinfo=ZoneInfo("Europe/Madrid"))
     ny, local = describe_clocks(moment, local_zone=ZoneInfo("Europe/Madrid"))

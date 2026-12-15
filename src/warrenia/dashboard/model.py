@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from statistics import median
 
@@ -42,9 +42,29 @@ class MarketQuote:
 
 
 @dataclass(frozen=True)
+class IndexLevel:
+    price: float
+    change_pct: float
+
+
+@dataclass(frozen=True)
 class MarketBook:
     updated_at: datetime
     quotes: dict[str, MarketQuote]
+    indexes: dict[str, IndexLevel] = field(default_factory=dict)
+
+
+def index_from_yahoo(payload: dict) -> IndexLevel | None:
+    """Nivel y variación del índice en la respuesta del gráfico de Yahoo."""
+    results = (payload.get("chart") or {}).get("result") or []
+    if not results or not isinstance(results[0], dict):
+        return None
+    meta = results[0].get("meta") or {}
+    price = parse_price(meta.get("regularMarketPrice"))
+    change = parse_percent(meta.get("regularMarketChangePercent"))
+    if price is None or change is None:
+        return None
+    return IndexLevel(price=price, change_pct=change)
 
 
 def parse_price(raw: object) -> float | None:

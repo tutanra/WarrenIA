@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PyQt6.QtCore import QTimer
+from PyQt6.QtCore import QSize, QTimer
 from PyQt6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -19,9 +19,10 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from warrenia.ui.icons import check_icon, copy_icon
 from warrenia.ui.prompts import DEFAULT_PROMPT_NAME, DEFAULT_PROMPT_TEXT, prompt_rows
 from warrenia.ui.settings_store import Settings
-from warrenia.ui.theme import px
+from warrenia.ui.theme import current_palette, px
 
 
 class PromptColumn(QFrame):
@@ -30,6 +31,7 @@ class PromptColumn(QFrame):
         self.settings = settings
         self._save = save
         self._loading = False
+        self._copied = False
         self.setObjectName("promptCard")
         self.setMinimumWidth(px(220))
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -46,8 +48,10 @@ class PromptColumn(QFrame):
         self.add_button = QPushButton("Añadir")
         self.rename_button = QPushButton("Modificar")
         self.delete_button = QPushButton("Borrar")
-        self.copy_button = QPushButton("Copiar")
+        self.copy_button = QPushButton()
+        self.copy_button.setObjectName("icon")
         self.copy_button.setToolTip("Copia el texto del prompt al portapapeles.")
+        self._paint_copy_icon()
         for button in (self.add_button, self.rename_button, self.delete_button, self.copy_button):
             button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.add_button.clicked.connect(self._add)
@@ -74,6 +78,16 @@ class PromptColumn(QFrame):
         self.names.currentIndexChanged.connect(self._show_row)
         self.editor.textChanged.connect(self._store_text)
         self._fill(len(self._rows()) - 1)
+
+    def refresh_theme(self) -> None:
+        self._paint_copy_icon()
+
+    def _paint_copy_icon(self) -> None:
+        color = current_palette().text
+        icon = check_icon(color) if self._copied else copy_icon(color)
+        self.copy_button.setIcon(icon)
+        self.copy_button.setIconSize(QSize(px(16), px(16)))
+        self.copy_button.setFixedSize(px(36), px(36))
 
     def _rows(self) -> list[tuple[str, str, bool]]:
         return prompt_rows(self.settings.prompts, self.settings.default_prompt)
@@ -123,8 +137,15 @@ class PromptColumn(QFrame):
         if clipboard is None:
             return
         clipboard.setText(self.editor.toPlainText())
-        self.copy_button.setText("Copiado")
-        QTimer.singleShot(1200, lambda: self.copy_button.setText("Copiar"))
+        self._copied = True
+        self.copy_button.setToolTip("Copiado")
+        self._paint_copy_icon()
+        QTimer.singleShot(1200, self._clear_copied)
+
+    def _clear_copied(self) -> None:
+        self._copied = False
+        self.copy_button.setToolTip("Copia el texto del prompt al portapapeles.")
+        self._paint_copy_icon()
 
     def _add(self) -> None:
         name, ok = QInputDialog.getText(self, "Nueva plantilla", "Nombre")

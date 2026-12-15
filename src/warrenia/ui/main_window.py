@@ -574,6 +574,7 @@ class MainWindow(QMainWindow):
         save_settings(self.settings)
         self.settings_page.set_current(palette.id)
         self.refresh_button.setIcon(refresh_icon(palette.text))
+        self.prompt_column.refresh_theme()
         self.dashboard.refresh_theme()
         self.simulation.refresh_theme()
         if self.rows:
@@ -585,6 +586,7 @@ class MainWindow(QMainWindow):
         self.settings.ui_scale = ui_scale()
         save_settings(self.settings)
         self.refresh_button.setFixedSize(px(36), px(36))
+        self.prompt_column.refresh_theme()
         self.settings_page.apply_scale()
         self.dashboard.refresh_theme()
         self.simulation.refresh_theme()

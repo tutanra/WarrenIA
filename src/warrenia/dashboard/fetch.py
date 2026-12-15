@@ -5,12 +5,25 @@ from __future__ import annotations
 import re
 from concurrent.futures import ThreadPoolExecutor
 
-from warrenia.dashboard.model import MarketBook, MarketQuote, assemble_book, clean_company_name, parse_percent, parse_price
+import requests
+
+from warrenia.dashboard.model import (
+    IndexLevel,
+    MarketBook,
+    MarketQuote,
+    assemble_book,
+    clean_company_name,
+    index_from_yahoo,
+    parse_percent,
+    parse_price,
+)
 from warrenia.dashboard.store import save_market_book
 from warrenia.data.dow import fetch_dow_components
-from warrenia.data.http import get_json
+from warrenia.data.http import HEADERS, get_json
 from warrenia.data.nasdaq import parse_market_cap
 from warrenia.domain.calendar import as_ny
+
+INDEX_SYMBOLS = {"dow": "^DJI", "nasdaq": "^IXIC"}
 
 SCREENER_URL = "https://api.nasdaq.com/api/screener/stocks"
 PAGE_SIZE = 100
@@ -42,8 +55,39 @@ def fetch_market_book(
         supplements.update(_fetch_many(missing, workers=2))
     book = assemble_book(rows, components, supplements, as_ny())
     book = _keep_previous_live(book, previous, needed, supplements)
+    book = MarketBook(
+        updated_at=book.updated_at,
+        quotes=book.quotes,
+        indexes=_merge_indexes(previous, fetch_indexes()),
+    )
     save_market_book(book)
     return book
+
+
+def fetch_indexes() -> dict[str, IndexLevel]:
+    """Dow Jones y Nasdaq Composite, con su variación del día."""
+    found: dict[str, IndexLevel] = {}
+    for key, symbol in INDEX_SYMBOLS.items():
+        try:
+            response = requests.get(
+                f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}",
+                params={"interval": "1d", "range": "5d"},
+                headers=HEADERS,
+                timeout=15,
+            )
+            response.raise_for_status()
+            level = index_from_yahoo(response.json())
+        except (requests.RequestException, ValueError, TypeError):
+            continue
+        if level is not None:
+            found[key] = level
+    return found
+
+
+def _merge_indexes(previous: MarketBook | None, fresh: dict[str, IndexLevel]) -> dict[str, IndexLevel]:
+    kept = {} if previous is None else dict(previous.indexes)
+    kept.update(fresh)
+    return kept
 
 
 def patch_book(book: MarketBook, symbols: list[str]) -> MarketBook | None:
@@ -60,7 +104,7 @@ def patch_book(book: MarketBook, symbols: list[str]) -> MarketBook | None:
     for symbol, extra in live.items():
         current = quotes.get(symbol)
         quotes[symbol] = extra if current is None else current.with_live(extra)
-    updated = MarketBook(updated_at=as_ny(), quotes=quotes)
+    updated = MarketBook(updated_at=as_ny(), quotes=quotes, indexes=book.indexes)
     save_market_book(updated)
     return updated
 
@@ -87,7 +131,7 @@ def _keep_previous_live(
         changed = True
     if not changed:
         return book
-    return MarketBook(updated_at=book.updated_at, quotes=quotes)
+    return MarketBook(updated_at=book.updated_at, quotes=quotes, indexes=book.indexes)
 
 
 def _nasdaq_rows() -> list[dict]:

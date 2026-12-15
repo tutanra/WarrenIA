@@ -9,12 +9,14 @@ from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QSplitter,
 
 from warrenia.dashboard.model import (
     CHART_LIMIT,
+    IndexLevel,
     MarketBook,
     MarketPulse,
     cap_weighted_change,
     largest_quotes,
     market_pulse,
 )
+from warrenia.ui.formatters import points
 from warrenia.domain.calendar import as_ny
 from warrenia.domain.clocks import describe_clocks
 from warrenia.ui.heatmap import HeatMap
@@ -43,11 +45,19 @@ class DashboardPage(QWidget):
         layout.addWidget(self.sessions)
         layout.addWidget(self.hint)
         splitter = QSplitter(Qt.Orientation.Horizontal)
-        self.dow_title, self.dow_change, self.dow_bar, self.dow_breadth, self.dow_detail, self.dow_map, dow_card = (
-            _market_card("Dow Jones")
-        )
+        (
+            self.dow_title,
+            self.dow_level,
+            self.dow_change,
+            self.dow_bar,
+            self.dow_breadth,
+            self.dow_detail,
+            self.dow_map,
+            dow_card,
+        ) = _market_card("Dow Jones")
         (
             self.nasdaq_title,
+            self.nasdaq_level,
             self.nasdaq_change,
             self.nasdaq_bar,
             self.nasdaq_breadth,
@@ -103,8 +113,8 @@ class DashboardPage(QWidget):
         if book is None or not book.quotes:
             self.dow_map.set_quotes([])
             self.nasdaq_map.set_quotes([])
-            _paint_change(self.dow_change, None)
-            _paint_change(self.nasdaq_change, None)
+            _paint_index(self.dow_level, self.dow_change, None, None)
+            _paint_index(self.nasdaq_level, self.nasdaq_change, None, None)
             _paint_pulse(self.dow_bar, self.dow_breadth, self.dow_detail, market_pulse([]))
             _paint_pulse(self.nasdaq_bar, self.nasdaq_breadth, self.nasdaq_detail, market_pulse([]))
             self.status.setText("Sin cotizaciones guardadas.")
@@ -115,8 +125,13 @@ class DashboardPage(QWidget):
         shown_nasdaq = largest_quotes(nasdaq)
         self.dow_map.set_quotes(shown_dow)
         self.nasdaq_map.set_quotes(shown_nasdaq)
-        _paint_change(self.dow_change, cap_weighted_change(shown_dow))
-        _paint_change(self.nasdaq_change, cap_weighted_change(shown_nasdaq))
+        _paint_index(self.dow_level, self.dow_change, book.indexes.get("dow"), cap_weighted_change(shown_dow))
+        _paint_index(
+            self.nasdaq_level,
+            self.nasdaq_change,
+            book.indexes.get("nasdaq"),
+            cap_weighted_change(shown_nasdaq),
+        )
         _paint_pulse(self.dow_bar, self.dow_breadth, self.dow_detail, market_pulse(shown_dow))
         _paint_pulse(self.nasdaq_bar, self.nasdaq_breadth, self.nasdaq_detail, market_pulse(shown_nasdaq))
         stamp = book.updated_at
@@ -149,18 +164,23 @@ def _shown(visible: int, total: int) -> str:
     return f"{total} valores"
 
 
-def _market_card(title: str) -> tuple[QLabel, QLabel, "_BreadthBar", QLabel, QLabel, HeatMap, QFrame]:
+def _market_card(
+    title: str,
+) -> tuple[QLabel, QLabel, QLabel, "_BreadthBar", QLabel, QLabel, HeatMap, QFrame]:
     card = QFrame()
     card.setObjectName("tableCard")
     layout = QVBoxLayout(card)
     layout.setContentsMargins(12, 10, 12, 12)
     layout.setSpacing(6)
     header = QHBoxLayout()
+    header.setSpacing(8)
     name = QLabel(title)
     name.setObjectName("phaseTitle")
+    level = QLabel("")
     change = QLabel("—")
     header.addWidget(name)
     header.addStretch(1)
+    header.addWidget(level)
     header.addWidget(change)
     bar = _BreadthBar()
     breadth = QLabel("—")
@@ -175,7 +195,7 @@ def _market_card(title: str) -> tuple[QLabel, QLabel, "_BreadthBar", QLabel, QLa
     layout.addWidget(breadth)
     layout.addWidget(detail)
     layout.addWidget(heat, 1)
-    return name, change, bar, breadth, detail, heat, card
+    return name, level, change, bar, breadth, detail, heat, card
 
 
 class _BreadthBar(QWidget):
@@ -238,6 +258,25 @@ def _paint_pulse(bar: _BreadthBar, breadth: QLabel, detail: QLabel, pulse: Marke
             f" · mayor caída {pulse.laggard.symbol} {pulse.laggard.change_pct:+.2f}%"
         )
     detail.setText("\n".join(lines))
+
+
+def _paint_index(
+    level: QLabel,
+    change: QLabel,
+    index: IndexLevel | None,
+    fallback: float | None,
+) -> None:
+    """El nivel del índice queda a la izquierda de su variación. Sin cotización, solo el respaldo."""
+    if index is None:
+        level.clear()
+        level.hide()
+        _paint_change(change, fallback)
+        return
+    palette = current_palette()
+    level.show()
+    level.setText(points(index.price))
+    level.setStyleSheet(f"color: {palette.text}; background: transparent; font-weight: 600;")
+    _paint_change(change, index.change_pct)
 
 
 def _paint_change(label: QLabel, change: float | None) -> None:
