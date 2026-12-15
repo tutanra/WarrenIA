@@ -1,16 +1,46 @@
 # WarrenIA
 
-Utilidad de escritorio para exportar una hoja del cierre de la última sesión de **Dow Jones** y **Nasdaq**.
+Utilidad de escritorio para seguir **Dow Jones** y **Nasdaq** y preparar el cierre de la última sesión.
 
-Filtra capitalización grande o media (desde 2.000 millones USD) y volumen medio diario de 20 sesiones desde 1.000.000 USD. Calcula SMA 20/50/200, RSI(14), RSI(2), MACD(12, 26, 9), ATR(14), rango diario y relative volume. Marca las empresas con resultados trimestrales entre hoy y los siete días naturales siguientes.
+La ventana abre en el panel y tiene cuatro apartados: Dashboard, Exportación, Simulación y Configuración. La versión aparece junto al título.
+
+## Dashboard
+
+Muestra la hora de Nueva York y la local, y el estado de la sesión de contado (9:30 a 16:00, hora de Nueva York): antes de abrir, abierto, cerrado o fin de semana.
+
+Cada mercado tiene su mapa. El tamaño de cada cuadro es la capitalización y el color, la variación del día. El mapa incluye las 200 de mayor capitalización, con la variación ponderada por capitalización y el balance de subidas y bajadas.
+
+Al arrancar, y cada cinco minutos, descarga las cotizaciones. El botón de actualizar de Exportación pide la misma descarga para el panel y para los precios de la simulación. Si ya hay datos en caché, el panel se pinta con ellos antes de que llegue la descarga nueva.
+
+## Exportación
+
+Filtra capitalización grande o media (desde 2.000 millones USD) y volumen medio diario de 20 sesiones desde 1.000.000 USD. Esos umbrales y la elección de mercado se cambian en la propia ventana.
+
+Calcula SMA 20/50/200, RSI(14), RSI(2), MACD(12, 26, 9), ATR(14), rango diario y relative volume. Marca las empresas con resultados trimestrales entre hoy y los siete días naturales siguientes.
+
+El cierre es la última vela diaria ya cerrada en Nueva York. Si el mercado sigue abierto, la sesión en curso no entra en la hoja.
+
+La ventana muestra cada fase: universo, capitalización, histórico, indicadores, resultados y exportación. Al terminar, la hoja queda en `exports/` en CSV y Excel, con la fecha de sesión en el nombre. El botón **Exportar** deja otra copia en la carpeta que elijas. La segunda ejecución reutiliza el histórico guardado en `cache/`.
+
+A la derecha hay una columna de prompts para analizar esa hoja con una IA. Se pueden añadir, renombrar y borrar plantillas. La plantilla por defecto queda siempre al final y se puede editar. **Copiar** lleva el texto al portapapeles.
+
+## Simulación
+
+Registra compras de papel. En el campo de tickers vale un símbolo (`AAPL`), varios separados por coma (`AAPL, MSFT`) o un importe propio por símbolo (`AAPL:1500, MSFT:800`). La aportación, 1.000 USD si no se cambia, se usa en cada ticker que no lleve cifra. La casilla **Importe de la compra** sustituye esa aportación por otro importe para esa orden.
+
+El día y la hora fijan el precio: el de esa hora, o el último cierre anterior si el mercado estaba cerrado. Cada compra muestra su recorrido. Al pulsarla se abre el detalle, con cuatro miniaturas (1 hora / 1 mes, 1 día / 6 meses, 1 día / 1 año y 1 semana / 5 años). Pulsar una miniatura la pasa al gráfico grande. Ahí se elige la duración de la vela (5 min, 1 hora, 1 día, 1 sem) y el rango visible.
+
+Las posiciones quedan en `portfolio/posiciones.json`.
+
+## Configuración
+
+Elige el tema y la escala de la interfaz. Hay cuatro temas oscuros (Grafito, Medianoche, Nord, Drácula) y cuatro claros (Papel, Nieve, Solar, Lino). La escala va del 80 % al 150 %, en saltos del 10 %. El cambio se aplica al momento y se recuerda al volver a abrir el programa.
 
 ## Origen de los datos
 
-- Universo y calendario de resultados: API pública de [Nasdaq](https://www.nasdaq.com/market-activity/stocks/screener).
+- Universo, cotizaciones del panel y calendario de resultados: API pública de [Nasdaq](https://www.nasdaq.com/market-activity/stocks/screener).
 - Componentes del Dow Jones: tabla pública de Slickcharts, con Wikipedia y una lista de reserva si esa página cambia.
-- Histórico diario para los indicadores: Yahoo Finance.
-
-El cierre es la última vela diaria ya cerrada en Nueva York. Si el mercado sigue abierto, la sesión en curso no entra en la hoja.
+- Histórico diario del screener y velas de la simulación: Yahoo Finance.
 
 ## Uso
 
@@ -21,6 +51,16 @@ pip install -e ".[dev]"
 python -m warrenia
 ```
 
-La ventana muestra cada fase del proceso. Al terminar, la hoja queda en `exports/` en CSV y Excel, con la fecha de sesión en el nombre. La segunda ejecución reutiliza el histórico guardado en `cache/`.
+Los tests:
 
-Los umbrales y la elección de mercado se pueden cambiar en la propia ventana.
+```powershell
+python -m pytest -q
+```
+
+En desarrollo, la caché, la configuración, la simulación y las exportaciones se guardan en la carpeta del proyecto. En la aplicación instalada van al perfil del usuario: `%LOCALAPPDATA%\WarrenIA` en Windows y `~/.local/share/warrenia` en Linux (o `$XDG_DATA_HOME/warrenia`).
+
+## Actualizaciones
+
+Al abrir la aplicación instalada, si hay una versión más nueva en la release del repositorio, propone instalarla y vuelve a abrirse sola. En Windows elige el instalador x64 o arm64; en Linux, el AppImage de la arquitectura de la máquina.
+
+El repositorio es privado. La búsqueda usa, por este orden, la variable `WARRENIA_GITHUB_TOKEN`, el archivo `github_token` de la carpeta de trabajo o la sesión de `gh`.
