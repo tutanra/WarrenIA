@@ -1,0 +1,157 @@
+"""Velas japonesas con volumen, el formato habitual de un valor."""
+
+from __future__ import annotations
+
+import pandas as pd
+from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtGui import QColor, QFont, QPainter, QPen
+from PyQt6.QtWidgets import QWidget
+
+from warrenia.simulation.candles import axis_marks
+from warrenia.ui.theme import current_palette
+
+
+class CandleChart(QWidget):
+    def __init__(self) -> None:
+        super().__init__()
+        self._frame = pd.DataFrame()
+        self._buy: float | None = None
+        self._status = ""
+        self._caption = ""
+        self._interval = "1d"
+        self._range = "actual"
+        self.setMinimumHeight(220)
+        self.setStyleSheet("background: transparent;")
+
+    def set_status(self, text: str) -> None:
+        self._status = text
+        self._caption = ""
+        self._frame = pd.DataFrame()
+        self.update()
+
+    def set_candles(
+        self,
+        frame: pd.DataFrame,
+        buy_price: float | None,
+        caption: str = "",
+        interval: str = "1d",
+        range_id: str = "actual",
+    ) -> None:
+        self._frame = frame if frame is not None else pd.DataFrame()
+        self._buy = buy_price
+        self._caption = caption
+        self._interval = interval
+        self._range = range_id
+        self._status = "" if not self._frame.empty else "Sin velas en ese rango."
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        del event
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        palette = current_palette()
+        if self._frame.empty:
+            painter.setPen(QColor(palette.muted))
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self._status or "Sin velas en ese rango.")
+            painter.end()
+            return
+        frame = self._frame
+        count = len(frame)
+        lows = [float(value) for value in frame["low"]]
+        highs = [float(value) for value in frame["high"]]
+        low = min(lows)
+        high = max(highs)
+        if self._buy is not None and self._buy > 0:
+            low = min(low, self._buy)
+            high = max(high, self._buy)
+        span = high - low or 1.0
+        right_axis = 56.0
+        time_axis = 18.0
+        volume_share = 0.22
+        left = 8.0
+        top = 22.0 if self._caption else 8.0
+        plot_right = float(self.width()) - right_axis
+        plot_bottom = float(self.height()) - time_axis
+        price_bottom = top + (plot_bottom - top) * (1 - volume_share)
+        volume_top = price_bottom + 8
+        slot = (plot_right - left) / count
+
+        def ypos(value: float) -> float:
+            return top + (high - value) / span * (price_bottom - top)
+
+        def xpos(index: int) -> float:
+            return left + (index + 0.5) * slot
+
+        painter.setPen(QPen(QColor(palette.line), 1))
+        for value in (high, (high + low) / 2, low):
+            y = ypos(value)
+            painter.drawLine(QPointF(left, y), QPointF(plot_right, y))
+            painter.setPen(QColor(palette.muted))
+            painter.drawText(QRectF(plot_right + 4, y - 8, right_axis - 6, 16), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, f"{value:,.2f}")
+            painter.setPen(QPen(QColor(palette.line), 1))
+
+        if self._buy is not None and self._buy > 0:
+            guide = ypos(self._buy)
+        else:
+            guide = None
+
+        volumes = [float(value) for value in frame["volume"]]
+        peak = max(volumes) or 1.0
+        body = min(16.0, max(1.0, slot * 0.72))
+        for index in range(count):
+            open_ = float(frame["open"].iloc[index])
+            close = float(frame["close"].iloc[index])
+            color = QColor(palette.gain if close >= open_ else palette.loss)
+            x = xpos(index)
+            painter.setPen(QPen(color, 1.2))
+            painter.drawLine(QPointF(x, ypos(float(frame["high"].iloc[index]))), QPointF(x, ypos(float(frame["low"].iloc[index]))))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(color)
+            y_open = ypos(open_)
+            y_close = ypos(close)
+            top_body = min(y_open, y_close)
+            height = max(abs(y_close - y_open), 1.0)
+            painter.drawRect(QRectF(x - body / 2, top_body, body, height))
+            bar = (volumes[index] / peak) * (plot_bottom - volume_top)
+            tint = QColor(color)
+            tint.setAlpha(140)
+            painter.setBrush(tint)
+            painter.drawRect(QRectF(x - body / 2, plot_bottom - bar, body, bar))
+
+        if guide is not None:
+            painter.setPen(QPen(QColor(palette.accent), 1.4, Qt.PenStyle.DashLine))
+            painter.drawLine(QPointF(left, guide), QPointF(plot_right, guide))
+            painter.setPen(QColor(palette.accent))
+            tag = f"Compra {self._buy:,.2f}"
+            tag_top = guide - 16 if guide - 16 > top else guide + 2
+            painter.drawText(
+                QRectF(left + 2, tag_top, 130, 14),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                tag,
+            )
+
+        painter.setPen(QColor(palette.muted))
+        font = QFont(painter.font())
+        font.setPixelSize(10)
+        painter.setFont(font)
+        marks = axis_marks(frame.index, self._range, self._interval)
+        placed: list[tuple[float, float, int, str]] = []
+        for index, label in marks:
+            width = painter.fontMetrics().horizontalAdvance(label) + 8
+            origin = min(max(xpos(index) - width / 2, left), plot_right - width)
+            placed.append((origin, width, index, label))
+        visible: list[tuple[float, float, int, str]] = []
+        for origin, width, index, label in placed:
+            if visible and origin < visible[-1][0] + visible[-1][1] + 4:
+                continue
+            visible.append((origin, width, index, label))
+        if placed and (not visible or visible[-1][2] != placed[-1][2]):
+            origin, width, index, label = placed[-1]
+            while visible and origin < visible[-1][0] + visible[-1][1] + 4:
+                visible.pop()
+            visible.append((origin, width, index, label))
+        for origin, width, _index, label in visible:
+            painter.drawText(QRectF(origin, plot_bottom + 2, width, 14), Qt.AlignmentFlag.AlignCenter, label)
+        if self._caption:
+            painter.drawText(QRectF(left, 0, plot_right - left, 16), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self._caption)
+        painter.end()

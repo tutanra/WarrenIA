@@ -406,6 +406,23 @@ QPushButton:disabled {
     color: {disabled};
     border-color: {line};
 }
+QPushButton#chip {
+    padding: 3px 8px;
+    border-radius: 6px;
+}
+QPushButton#chip:checked {
+    background: {accent};
+    border: none;
+    color: {accent_text};
+}
+QPushButton#chip:checked:hover {
+    background: {accent_hover};
+}
+QPushButton#chip:disabled {
+    color: {disabled};
+    background: transparent;
+    border: 1px solid {line};
+}
 QPushButton#primary {
     background: {accent};
     border: none;

@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 
 from PyQt6.QtCore import QDate, QTime, Qt, QThread, pyqtSignal
 from PyQt6.QtWidgets import (
+    QButtonGroup,
     QCheckBox,
     QDateEdit,
     QDoubleSpinBox,
@@ -26,12 +27,22 @@ from warrenia.dashboard.model import MarketBook, clean_company_name
 from warrenia.data.yahoo import HistoryCache
 from warrenia.domain.calendar import as_ny
 from warrenia.paths import cache_dir, portfolio_path
+from warrenia.simulation.candles import (
+    INTERVALS,
+    RANGES,
+    default_interval,
+    load_candles,
+    longest_allowed,
+    range_allowed,
+    range_change,
+)
 from warrenia.simulation.course import position_course
 from warrenia.simulation.market import download_purchase_quotes
 from warrenia.simulation.orders import parse_orders
 from warrenia.simulation.portfolio import Portfolio, Valuation, load_portfolio, save_portfolio
 from warrenia.simulation.sheet import ImportedQuote
 from warrenia.simulation.when import order_clock
+from warrenia.ui.candle_chart import CandleChart
 from warrenia.ui.course_chart import CourseChart
 from warrenia.ui.theme import current_palette
 
@@ -46,6 +57,33 @@ class _CompactAmount(QDoubleSpinBox):
         size = super().sizeHint()
         size.setWidth(120)
         return size
+
+
+class _CandleWorker(QThread):
+    finished_ok = pyqtSignal(int, object, str, str)
+
+    def __init__(
+        self,
+        token: int,
+        symbol: str,
+        interval: str,
+        range_id: str,
+        bought_at: datetime,
+    ) -> None:
+        super().__init__()
+        self.token = token
+        self.symbol = symbol
+        self.interval = interval
+        self.range_id = range_id
+        self.bought_at = bought_at
+
+    def run(self) -> None:
+        try:
+            frame, note = load_candles(self.symbol, self.interval, self.range_id, self.bought_at)
+        except Exception:
+            self.finished_ok.emit(self.token, None, "", "No se pudieron cargar las velas.")
+            return
+        self.finished_ok.emit(self.token, frame, note, "")
 
 
 class _QuoteWorker(QThread):
@@ -76,6 +114,11 @@ class SimulationPage(QWidget):
         self._rows: list[Valuation] = []
         self._cards: list[_CourseCard] = []
         self._selected: str | None = None
+        self._interval = "1d"
+        self._chart_range = "actual"
+        self._candle_token = 0
+        self._candle_key: tuple[str, str, str] | None = None
+        self._candle_worker: _CandleWorker | None = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
@@ -83,7 +126,7 @@ class SimulationPage(QWidget):
         self.note = QLabel(
             "Escribe los tickers, el día y la hora de la orden, y pulsa Comprar. "
             "El precio es el de esa hora; si el mercado estaba cerrado, el último cierre anterior. "
-            "Pulsa una gráfica para el detalle y otra vez para cerrarlo."
+            "Pulsa una gráfica para abrirla en detalle."
         )
         self.note.setObjectName("muted")
         self.note.setWordWrap(True)
@@ -92,7 +135,7 @@ class SimulationPage(QWidget):
         self.summary.setObjectName("phaseTitle")
         layout.addWidget(self.summary)
         layout.addWidget(self._build_board(), 1)
-        layout.addWidget(self._build_detail())
+        layout.addWidget(self._build_detail(), 1)
         self._show(self.portfolio.valuate({}))
 
     def _build_bar(self) -> QWidget:
@@ -176,15 +219,15 @@ class SimulationPage(QWidget):
         return frame
 
     def _build_board(self) -> QWidget:
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.board_scroll = QScrollArea()
+        self.board_scroll.setWidgetResizable(True)
+        self.board_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.board = QWidget()
         self.board_layout = QGridLayout(self.board)
         self.board_layout.setContentsMargins(0, 0, 0, 0)
         self.board_layout.setSpacing(12)
-        scroll.setWidget(self.board)
-        return scroll
+        self.board_scroll.setWidget(self.board)
+        return self.board_scroll
 
     def _build_detail(self) -> QWidget:
         self.detail = QFrame()
@@ -192,13 +235,32 @@ class SimulationPage(QWidget):
         layout = QVBoxLayout(self.detail)
         layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(8)
-        self.detail_title = QLabel("Pulsa una acción para ver el detalle.")
+        head = QHBoxLayout()
+        self.back_button = QPushButton("Atrás")
+        self.back_button.clicked.connect(self._close_detail)
+        self.detail_title = QLabel("")
         self.detail_title.setObjectName("phaseTitle")
+        self.detail_change = QLabel("")
+        head.addWidget(self.back_button)
+        head.addWidget(self.detail_title, 1)
+        head.addWidget(self.detail_change)
         self.detail_situation = QLabel("")
         self.detail_situation.setObjectName("muted")
         self.detail_situation.setWordWrap(True)
-        layout.addWidget(self.detail_title)
-        layout.addWidget(self.detail_situation)
+        self._interval_buttons: dict[str, QPushButton] = {}
+        self._range_buttons: dict[str, QPushButton] = {}
+        controls = QHBoxLayout()
+        controls.setSpacing(6)
+        self._add_choices(controls, "Duración", INTERVALS, self._interval, self._interval_buttons, self._choose_interval)
+        controls.addSpacing(14)
+        self._add_choices(controls, "Rango", RANGES, self._chart_range, self._range_buttons, self._choose_range)
+        controls.addStretch(1)
+        self.range_move = QLabel("—")
+        self.range_move.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.range_move.setToolTip("Diferencia del precio de la acción en el rango seleccionado.")
+        controls.addWidget(self.range_move)
+        self._fit_range()
+        self.detail_chart = CandleChart()
         self.detail_facts = QWidget()
         grid = QGridLayout(self.detail_facts)
         grid.setContentsMargins(0, 4, 0, 0)
@@ -228,6 +290,10 @@ class SimulationPage(QWidget):
             row, column = divmod(index, 3)
             grid.addWidget(caption, row * 2, column)
             grid.addWidget(value, row * 2 + 1, column)
+        layout.addLayout(head)
+        layout.addWidget(self.detail_situation)
+        layout.addLayout(controls)
+        layout.addWidget(self.detail_chart, 1)
         layout.addWidget(self.detail_facts)
         self.detail.hide()
         return self.detail
@@ -263,7 +329,7 @@ class SimulationPage(QWidget):
         total = sum(row.result or 0 for row in rows if row.result is not None)
         self.note.setText(
             f"{len(rows)} compras. Resultado {total:,.2f} USD. "
-            "Pulsa una gráfica para el detalle y otra vez para cerrarlo."
+            "Pulsa una gráfica para abrirla en detalle."
         )
 
     def _start(self, symbols: list[str]) -> None:
@@ -334,9 +400,18 @@ class SimulationPage(QWidget):
         self.when_hint.setText(order_clock(self._chosen_moment()))
 
     def _select(self, symbol: str) -> None:
-        self._selected = None if self._selected == symbol else symbol
-        for card in self._cards:
-            card.set_selected(card.symbol == self._selected)
+        self._selected = symbol
+        row = next((item for item in self._rows if item.symbol == symbol), None)
+        if row is not None:
+            self._interval = default_interval(row.buy_at)
+            self._chart_range = "actual"
+            self._check(self._interval_buttons, self._interval)
+            self._check(self._range_buttons, self._chart_range)
+            self._fit_range()
+        self._paint_detail()
+
+    def _close_detail(self) -> None:
+        self._selected = None
         self._paint_detail()
 
     def _rebuild_cards(self) -> None:
@@ -351,7 +426,6 @@ class SimulationPage(QWidget):
         columns = 3
         for index, row in enumerate(self._rows):
             card = _CourseCard(row, _series_for(row))
-            card.set_selected(row.symbol == self._selected)
             card.clicked.connect(self._select)
             self._cards.append(card)
             self.board_layout.addWidget(card, index // columns, index % columns)
@@ -374,14 +448,23 @@ class SimulationPage(QWidget):
     def _paint_detail(self) -> None:
         row = next((item for item in self._rows if item.symbol == self._selected), None)
         if row is None:
+            self._candle_token += 1
+            self._candle_key = None
             self.detail.hide()
+            self.board_scroll.show()
             return
+        self.board_scroll.hide()
         self.detail.show()
-        self.detail_facts.show()
-        self.detail_title.setText(f"{row.symbol} · {row.name}")
-        self.detail_situation.setText(row.situation)
         palette = current_palette()
         result_color = _tone_color(row.result)
+        self.detail_title.setText(f"{row.symbol} · {row.name}")
+        self.detail_title.setStyleSheet(f"color: {palette.text}; background: transparent;")
+        change = "—" if row.result_pct is None else f"{row.result_pct:+.2f}%"
+        self.detail_change.setText(change)
+        self.detail_change.setStyleSheet(
+            f"color: {result_color}; background: transparent; font-size: 22px; font-weight: 700;"
+        )
+        self.detail_situation.setText(row.situation)
         values = {
             "Aportación": f"{row.contribution:,.2f} USD",
             "Precio compra": f"{row.buy_price:,.2f}",
@@ -401,6 +484,105 @@ class SimulationPage(QWidget):
                 label.setStyleSheet(f"color: {result_color}; background: transparent; font-weight: 600;")
             else:
                 label.setStyleSheet(f"color: {palette.text}; background: transparent;")
+        key = (row.symbol, self._interval, self._chart_range)
+        if key != self._candle_key:
+            self._reload_candles(row)
+        else:
+            self.detail_chart.update()
+
+    def _add_choices(
+        self,
+        row: QHBoxLayout,
+        caption: str,
+        options: tuple[tuple[str, str], ...],
+        current: str,
+        store: dict[str, QPushButton],
+        handler,
+    ) -> None:
+        label = QLabel(caption)
+        label.setObjectName("muted")
+        row.addWidget(label)
+        group = QButtonGroup(self)
+        group.setExclusive(True)
+        for key, text in options:
+            button = QPushButton(text)
+            button.setObjectName("chip")
+            button.setCheckable(True)
+            button.setChecked(key == current)
+            button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            button.clicked.connect(lambda _checked=False, chosen=key: handler(chosen))
+            group.addButton(button)
+            row.addWidget(button)
+            store[key] = button
+
+    def _check(self, buttons: dict[str, QPushButton], key: str) -> None:
+        button = buttons.get(key)
+        if button is not None:
+            button.setChecked(True)
+
+    def _choose_interval(self, key: str) -> None:
+        self._interval = key
+        self._fit_range()
+        row = next((item for item in self._rows if item.symbol == self._selected), None)
+        if row is not None:
+            self._reload_candles(row)
+
+    def _choose_range(self, key: str) -> None:
+        if not range_allowed(self._interval, key):
+            return
+        self._chart_range = key
+        row = next((item for item in self._rows if item.symbol == self._selected), None)
+        if row is not None:
+            self._reload_candles(row)
+
+    def _fit_range(self) -> None:
+        for key, button in self._range_buttons.items():
+            button.setEnabled(range_allowed(self._interval, key))
+        if range_allowed(self._interval, self._chart_range):
+            return
+        self._chart_range = longest_allowed(self._interval)
+        self._check(self._range_buttons, self._chart_range)
+
+    def _reload_candles(self, row: Valuation) -> None:
+        self._candle_key = (row.symbol, self._interval, self._chart_range)
+        self._candle_token += 1
+        token = self._candle_token
+        self.detail_chart.set_status("Cargando velas…")
+        self.range_move.setText("—")
+        self.range_move.setStyleSheet("background: transparent;")
+        worker = _CandleWorker(token, row.symbol, self._interval, self._chart_range, row.buy_at)
+        worker.finished_ok.connect(self._on_candles)
+        self._candle_worker = worker
+        worker.start()
+
+    def _on_candles(self, token: int, frame: object, note: str, error: str) -> None:
+        if token != self._candle_token:
+            return
+        if error:
+            self.detail_chart.set_status(error)
+            self.range_move.setText("—")
+            return
+        row = next((item for item in self._rows if item.symbol == self._selected), None)
+        buy = None if row is None else row.buy_price
+        current = None if row is None else row.current_price
+        if frame is None or getattr(frame, "empty", True):
+            self.detail_chart.set_status("Sin velas en ese rango.")
+            self.range_move.setText("—")
+            return
+        self._paint_range_move(frame, buy, current)
+        self.detail_chart.set_candles(frame, buy, note, self._interval, self._chart_range)
+
+    def _paint_range_move(self, frame: object, buy: float | None, current: float | None) -> None:
+        change = range_change(frame, self._chart_range, buy, current)
+        if change is None:
+            self.range_move.setText("—")
+            self.range_move.setStyleSheet(f"color: {current_palette().muted}; background: transparent;")
+            return
+        diff, percent = change
+        self.range_move.setText(f"{diff:+,.2f} · {percent:+.2f}%")
+        self.range_move.setStyleSheet(
+            f"color: {_tone_color(diff)}; background: transparent; font-weight: 700;"
+        )
 
 
 def _tone_color(result: float | None) -> str:

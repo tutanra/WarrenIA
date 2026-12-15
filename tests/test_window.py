@@ -40,6 +40,19 @@ def test_window_opens_with_the_default_screen() -> None:
     assert not window.simulation.use_purchase_amount.isChecked()
     assert not window.simulation.purchase_amount.isVisible()
     assert window.simulation._purchase_default() == window.simulation.amount.value()
+    assert window.simulation._interval_buttons["1d"].isChecked()
+    assert window.simulation._range_buttons["actual"].isChecked()
+    assert window.simulation._range_buttons["5y"].text() == "5 años"
+    window.simulation._chart_range = "5y"
+    window.simulation._choose_interval("5m")
+    assert window.simulation._chart_range == "1mo"
+    assert not window.simulation._range_buttons["6mo"].isEnabled()
+    assert window.simulation._range_buttons["1mo"].isEnabled()
+    assert window.simulation._interval_buttons["1h"].text() == "1 hora"
+    window.simulation._chart_range = "5y"
+    window.simulation._choose_interval("1h")
+    assert window.simulation._chart_range == "1y"
+    assert not window.simulation._range_buttons["5y"].isEnabled()
     window._show_page("export")
     assert window.table.columnCount() == 23
     assert "Listo." in window.log.toPlainText()

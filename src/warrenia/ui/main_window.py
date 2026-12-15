@@ -268,9 +268,9 @@ class MainWindow(QMainWindow):
         nav.addWidget(self.dashboard_nav)
         nav.addWidget(self.export_nav)
         nav.addWidget(self.simulation_nav)
-        nav.addWidget(self.settings_nav)
         nav.addStretch(1)
         nav.addWidget(self.update_button)
+        nav.addWidget(self.settings_nav)
         layout.addLayout(top)
         layout.addLayout(nav)
         return frame

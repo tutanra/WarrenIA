@@ -1,21 +1,22 @@
-Instaladores de WarrenIA 0.3.0. El repositorio es privado, así que esta release solo la ven quienes tienen acceso.
+Instaladores de WarrenIA 0.4.0. El repositorio es privado, así que esta release solo la ven quienes tienen acceso.
 
 Al abrir la aplicación, si hay una versión más nueva, propone instalarla y vuelve a abrirse sola.
 
 ## Novedades
-- La simulación muestra el recorrido de cada compra. Al pulsar la gráfica se abre el detalle y, al pulsar otra vez, se cierra.
-- Cada gráfica indica el importe de la compra y el valor actual. La cartera usa el precio en vivo.
-- La orden pide día y hora. Si se marca «Importe de la compra», esa cifra sustituye a la aportación.
-- Configuración con temas claros y oscuros. El panel muestra la hora de Nueva York y la hora local.
-- La ventana puede hacerse más pequeña.
+- Al pulsar una gráfica de la simulación se abre el detalle a toda la página, con un botón Atrás para volver.
+- El detalle usa velas. La duración puede ser 5 min, 1 hora, 1 día o 1 sem, y el rango Actual, 1 día, 5 días, 1 sem, 1 mes, 6 meses, 1 año o 5 años.
+- Si la compra lleva menos de 5 días, la duración inicial es de 5 minutos; si lleva menos de un mes, de 1 hora; si lleva más, de 1 día.
+- Una línea marca el precio de compra. Al final de la fila se ve la diferencia del precio en ese rango, en importe y en porcentaje.
+- El panel muestra el horario de Dow Jones y Nasdaq, con la hora actual de Nueva York.
+- Configuración queda a la derecha de la barra.
 
 ## Windows x64
-Ejecuta WarrenIA-Setup-0.3.0-windows-x64.exe. El asistente, en español, instala la aplicación para el usuario actual y crea el acceso en el escritorio y el menú Inicio.
+Ejecuta WarrenIA-Setup-0.4.0-windows-x64.exe. El asistente, en español, instala la aplicación para el usuario actual y crea el acceso en el escritorio y el menú Inicio.
 
 ## Linux x64
 Haz ejecutable el AppImage y ábrelo:
 
-chmod +x WarrenIA-0.3.0-x86_64.AppImage
-./WarrenIA-0.3.0-x86_64.AppImage
+chmod +x WarrenIA-0.4.0-x86_64.AppImage
+./WarrenIA-0.4.0-x86_64.AppImage
 
 La caché, la simulación y las exportaciones se guardan en el perfil del usuario. La búsqueda de actualizaciones usa la sesión de gh o un token de lectura del repositorio en el archivo github_token de esa carpeta.

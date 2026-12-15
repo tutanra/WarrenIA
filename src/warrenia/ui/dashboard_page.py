@@ -18,6 +18,7 @@ from warrenia.dashboard.model import (
 from warrenia.domain.calendar import as_ny
 from warrenia.domain.clocks import describe_clocks
 from warrenia.ui.heatmap import HeatMap
+from warrenia.ui.session_hours import SessionHours
 from warrenia.ui.theme import current_palette
 
 
@@ -38,6 +39,8 @@ class DashboardPage(QWidget):
         self.hint.setMinimumWidth(0)
         self.hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         layout.addWidget(self._build_clocks())
+        self.sessions = SessionHours()
+        layout.addWidget(self.sessions)
         layout.addWidget(self.hint)
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.dow_title, self.dow_change, self.dow_bar, self.dow_breadth, self.dow_detail, self.dow_map, dow_card = (
@@ -86,9 +89,11 @@ class DashboardPage(QWidget):
         return frame
 
     def _tick(self) -> None:
-        ny, local = describe_clocks(datetime.now().astimezone())
+        moment = datetime.now().astimezone()
+        ny, local = describe_clocks(moment)
         self.ny_clock.setText(ny)
         self.local_clock.setText(local)
+        self.sessions.set_moment(moment)
 
     def set_status(self, text: str) -> None:
         self.status.setText(text)
@@ -132,6 +137,7 @@ class DashboardPage(QWidget):
         self.nasdaq_map.set_canvas(palette.window)
         self.dow_bar.apply_palette()
         self.nasdaq_bar.apply_palette()
+        self.sessions.update()
         self.set_book(self._book)
 
 

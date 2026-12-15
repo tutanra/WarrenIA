@@ -32,6 +32,21 @@ def test_settings_roundtrip(tmp_path) -> None:
     assert load_settings(path).theme == "grafito"
 
 
+def test_cash_session_marks_the_new_york_day() -> None:
+    from warrenia.domain.sessions import day_fraction, session_state
+
+    opened = datetime(2026, 12, 15, 16, 0, tzinfo=ZoneInfo("Europe/Madrid"))
+    assert session_state(opened) == "open"
+    assert abs(day_fraction(opened) - 10 / 24) < 0.001
+    before = datetime(2026, 12, 15, 7, 54, tzinfo=ZoneInfo("Europe/Madrid"))
+    assert session_state(before) == "before"
+    assert day_fraction(before) < 2 / 24
+    closed = datetime(2026, 12, 15, 23, 0, tzinfo=ZoneInfo("Europe/Madrid"))
+    assert session_state(closed) == "after"
+    weekend = datetime(2026, 12, 19, 16, 0, tzinfo=ZoneInfo("Europe/Madrid"))
+    assert session_state(weekend) == "weekend"
+
+
 def test_clocks_show_new_york_and_the_local_zone() -> None:
     moment = datetime(2026, 12, 14, 16, 7, 5, tzinfo=ZoneInfo("Europe/Madrid"))
     ny, local = describe_clocks(moment, local_zone=ZoneInfo("Europe/Madrid"))
