@@ -1,5 +1,8 @@
 """Selección de la release y del instalador según el sistema."""
 
+import subprocess
+from pathlib import Path
+
 from warrenia.updating import (
     RemoteAsset,
     choose_asset,
@@ -7,6 +10,7 @@ from warrenia.updating import (
     parse_version,
     release_from_payload,
     resolve_token,
+    windows_update_script,
 )
 
 
@@ -47,6 +51,16 @@ def test_release_payload_keeps_the_private_asset_url() -> None:
     assert release.version == "0.2.0"
     assert release.assets[0].url.endswith("/assets/1")
     assert release.assets[0].size == 42
+
+
+def test_windows_update_script_keeps_the_installer_path_intact() -> None:
+    installer = Path(r"C:\Users\javi\AppData\Local\Temp\WarrenIA-Setup-0.5.2-windows-x64.exe")
+    program = Path(r"C:\Users\javi\AppData\Local\Programs\WarrenIA\WarrenIA.exe")
+    script, text = windows_update_script(installer, program)
+    rendered = subprocess.list2cmdline(["cmd", "/c", str(script)])
+    assert '\\"' not in rendered
+    assert f'"{installer}" /VERYSILENT /NORESTART' in text
+    assert f'start "" "{program}"' in text
 
 
 def test_token_prefers_the_environment_over_the_file() -> None:

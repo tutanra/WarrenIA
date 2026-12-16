@@ -150,12 +150,31 @@ def apply_update(downloaded: Path) -> None:
     _apply_appimage(downloaded)
 
 
+def windows_update_script(installer: Path, program: Path) -> tuple[Path, str]:
+    """Script que instala y vuelve a abrir la aplicación.
+
+    No se puede meter `start ""` en el argumento de `cmd /c`: Python escapa las
+    comillas y Windows intenta abrir el archivo `\\`.
+    """
+    script = installer.with_suffix(".cmd")
+    text = "\r\n".join(
+        (
+            "@echo off",
+            "timeout /t 2 /nobreak >nul",
+            f'"{installer}" /VERYSILENT /NORESTART',
+            f'start "" "{program}"',
+        )
+    )
+    return script, text + "\r\n"
+
+
 def _apply_windows(installer: Path) -> None:
     local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
     program = Path(local) / "Programs" / "WarrenIA" / "WarrenIA.exe"
-    command = f'start "" /wait "{installer}" /VERYSILENT /NORESTART & start "" "{program}"'
+    script, text = windows_update_script(installer, program)
+    script.write_text(text, encoding="mbcs")
     subprocess.Popen(
-        ["cmd", "/c", command],
+        ["cmd", "/c", str(script)],
         close_fds=True,
         creationflags=0x00000008 | 0x00000200,
     )
