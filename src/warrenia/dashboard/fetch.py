@@ -21,9 +21,10 @@ from warrenia.dashboard.store import save_market_book
 from warrenia.data.dow import fetch_dow_components
 from warrenia.data.http import HEADERS, get_json
 from warrenia.data.nasdaq import parse_market_cap
+from warrenia.data.nasdaq100 import fetch_nasdaq100_components
 from warrenia.domain.calendar import as_ny
 
-INDEX_SYMBOLS = {"dow": "^DJI", "nasdaq": "^IXIC"}
+INDEX_SYMBOLS = {"dow": "^DJI", "nasdaq": "^NDX"}
 
 SCREENER_URL = "https://api.nasdaq.com/api/screener/stocks"
 PAGE_SIZE = 100
@@ -41,8 +42,9 @@ def fetch_market_book(
         if str(row.get("symbol") or "").strip()
     }
     components, _source = fetch_dow_components()
+    nasdaq100, _ndx_source = fetch_nasdaq100_components()
     needed: list[str] = []
-    for symbol, _name in components:
+    for symbol, _name in (*components, *nasdaq100):
         if symbol not in present and symbol not in needed:
             needed.append(symbol)
     for raw in extra_symbols or []:
@@ -53,7 +55,7 @@ def fetch_market_book(
     missing = [symbol for symbol in needed if symbol not in supplements]
     if missing:
         supplements.update(_fetch_many(missing, workers=2))
-    book = assemble_book(rows, components, supplements, as_ny())
+    book = assemble_book(rows, components, supplements, as_ny(), nasdaq100)
     book = _keep_previous_live(book, previous, needed, supplements)
     book = MarketBook(
         updated_at=book.updated_at,
@@ -65,7 +67,7 @@ def fetch_market_book(
 
 
 def fetch_indexes() -> dict[str, IndexLevel]:
-    """Dow Jones y Nasdaq Composite, con su variación del día."""
+    """Dow Jones y Nasdaq 100, con su variación del día."""
     found: dict[str, IndexLevel] = {}
     for key, symbol in INDEX_SYMBOLS.items():
         try:

@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from warrenia.data.dow import clean_symbol, parse_component_table
+from warrenia.data.nasdaq100 import parse_nasdaq100_table
 from warrenia.data.nasdaq import parse_market_cap, timing_label
 from warrenia.data.yahoo import HistoryCache, split_download
 from warrenia.domain.calendar import expected_last_session, trim_to_last_close
@@ -63,6 +64,17 @@ def test_dow_symbol_cleanup_and_table() -> None:
         }
     )
     assert parse_component_table([table]) == [("AAPL", "Apple"), ("V", "Visa")]
+
+
+def test_nasdaq100_table_prefers_the_component_list() -> None:
+    components = pd.DataFrame(
+        {
+            "Company": ["Apple", "Costco"],
+            "Ticker": ["AAPL", "COST"],
+        }
+    )
+    short = pd.DataFrame({"Symbol": ["ZZ"], "Company": ["Tiny"]})
+    assert parse_nasdaq100_table([short, components]) == [("AAPL", "Apple"), ("COST", "Costco")]
 
 
 def test_universe_merges_a_name_present_in_both_markets() -> None:

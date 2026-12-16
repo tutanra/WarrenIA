@@ -8,7 +8,6 @@ from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QSplitter, QVBoxLayout, QWidget
 
 from warrenia.dashboard.model import (
-    CHART_LIMIT,
     IndexLevel,
     MarketBook,
     MarketPulse,
@@ -34,7 +33,7 @@ class DashboardPage(QWidget):
         self.hint = QLabel(
             "Cada cuadro es un valor del índice. El tamaño es la capitalización y el color, "
             "la variación del día: verde si gana y rojo si pierde. "
-            f"El mapa muestra las {CHART_LIMIT} de mayor capitalización."
+            "El mapa de Nasdaq muestra el Nasdaq 100."
         )
         self.hint.setObjectName("muted")
         self.hint.setWordWrap(True)
@@ -64,7 +63,7 @@ class DashboardPage(QWidget):
             self.nasdaq_detail,
             self.nasdaq_map,
             nasdaq_card,
-        ) = _market_card("Nasdaq")
+        ) = _market_card("Nasdaq 100")
         splitter.addWidget(dow_card)
         splitter.addWidget(nasdaq_card)
         splitter.setStretchFactor(0, 1)
@@ -120,7 +119,9 @@ class DashboardPage(QWidget):
             self.status.setText("Sin cotizaciones guardadas.")
             return
         dow = [quote for quote in book.quotes.values() if "dow" in quote.markets]
-        nasdaq = [quote for quote in book.quotes.values() if "nasdaq" in quote.markets]
+        nasdaq = [quote for quote in book.quotes.values() if "nasdaq100" in quote.markets]
+        if not nasdaq:
+            nasdaq = [quote for quote in book.quotes.values() if "nasdaq" in quote.markets]
         shown_dow = largest_quotes(dow)
         shown_nasdaq = largest_quotes(nasdaq)
         self.dow_map.set_quotes(shown_dow)
@@ -142,7 +143,7 @@ class DashboardPage(QWidget):
         self.status.setText(
             f"Actualizado a las {ny_time} en Nueva York y a las {local_time} en hora local. "
             f"Dow Jones {_shown(len(shown_dow), len(dow))}, "
-            f"Nasdaq {_shown(len(shown_nasdaq), len(nasdaq))}. "
+            f"Nasdaq 100 {_shown(len(shown_nasdaq), len(nasdaq))}. "
             "Se renueva cada 5 minutos."
         )
 

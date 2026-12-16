@@ -8,7 +8,7 @@ La ventana abre en el panel y tiene cuatro apartados: Dashboard, Exportación, S
 
 Muestra la hora de Nueva York y la local, y el estado de la sesión de contado (9:30 a 16:00, hora de Nueva York): antes de abrir, abierto, cerrado o fin de semana.
 
-Cada mercado tiene su mapa. El tamaño de cada cuadro es la capitalización y el color, la variación del día. El mapa incluye las 200 de mayor capitalización, con el balance de subidas y bajadas. Arriba a la derecha, el nivel del índice queda a la izquierda de su variación del día.
+Cada mercado tiene su mapa. El tamaño de cada cuadro es la capitalización y el color, la variación del día. El Dow muestra sus componentes y el Nasdaq, los del Nasdaq 100, con el balance de subidas y bajadas. Arriba a la derecha, el nivel del índice queda a la izquierda de su variación del día.
 
 Al arrancar, y cada cinco minutos, descarga las cotizaciones. El botón de actualizar de Exportación pide la misma descarga para el panel y para los precios de la simulación. Si ya hay datos en caché, el panel se pinta con ellos antes de que llegue la descarga nueva.
 
@@ -40,7 +40,7 @@ Elige el tema y la escala de la interfaz. Hay cuatro temas oscuros (Grafito, Med
 
 - Universo, cotizaciones del panel y calendario de resultados: API pública de [Nasdaq](https://www.nasdaq.com/market-activity/stocks/screener).
 - Componentes del Dow Jones: tabla pública de Slickcharts, con Wikipedia y una lista de reserva si esa página cambia.
-- Histórico diario del screener, velas de la simulación y nivel de Dow Jones y Nasdaq Composite: Yahoo Finance.
+- Histórico diario del screener, velas de la simulación y nivel de Dow Jones y Nasdaq 100: Yahoo Finance.
 
 ## Uso
 

@@ -139,22 +139,17 @@ def assemble_book(
     dow_components: list[tuple[str, str]],
     supplements: dict[str, MarketQuote],
     updated_at: datetime,
+    nasdaq100: list[tuple[str, str]] | None = None,
 ) -> MarketBook:
-    """Nasdaq sale del screener. El Dow reutiliza esa fila o una cotización suelta."""
+    """El listado Nasdaq alimenta los precios. Dow y Nasdaq 100 marcan quién entra en cada mapa."""
     quotes: dict[str, MarketQuote] = {}
     for row in rows:
         quote = parse_screener_row(row)
         if quote is None:
             continue
         quotes[quote.symbol] = quote
-    for symbol, _name in dow_components:
-        current = quotes.get(symbol)
-        if current is not None:
-            quotes[symbol] = current.with_market("dow")
-            continue
-        extra = supplements.get(symbol)
-        if extra is not None:
-            quotes[symbol] = extra.with_market("dow")
+    _mark(quotes, supplements, dow_components, "dow")
+    _mark(quotes, supplements, nasdaq100 or [], "nasdaq100")
     for symbol, extra in supplements.items():
         current = quotes.get(symbol)
         if current is None:
@@ -162,6 +157,22 @@ def assemble_book(
             continue
         quotes[symbol] = current.with_live(extra)
     return MarketBook(updated_at=updated_at, quotes=quotes)
+
+
+def _mark(
+    quotes: dict[str, MarketQuote],
+    supplements: dict[str, MarketQuote],
+    components: list[tuple[str, str]],
+    market: str,
+) -> None:
+    for symbol, _name in components:
+        current = quotes.get(symbol)
+        if current is not None:
+            quotes[symbol] = current.with_market(market)
+            continue
+        extra = supplements.get(symbol)
+        if extra is not None:
+            quotes[symbol] = extra.with_market(market)
 
 
 CHART_LIMIT = 200

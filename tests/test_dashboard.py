@@ -81,6 +81,36 @@ def test_dow_name_missing_from_nasdaq_uses_the_supplement() -> None:
     assert "nasdaq" not in book.quotes["JPM"].markets
 
 
+def test_nasdaq_100_membership_is_separate_from_the_broad_list() -> None:
+    rows = [
+        {
+            "symbol": "AAPL",
+            "name": "Apple Inc. Common Stock",
+            "lastsale": "$100",
+            "pctchange": "1%",
+            "marketCap": "1000",
+        },
+        {
+            "symbol": "SBLK",
+            "name": "Star Bulk",
+            "lastsale": "$20",
+            "pctchange": "-1%",
+            "marketCap": "500",
+        },
+    ]
+    outside = MarketQuote("JPM", "JPMorgan", 200, -1.5, 500, frozenset())
+    book = assemble_book(
+        rows,
+        [("AAPL", "Apple"), ("JPM", "JPMorgan")],
+        {"JPM": outside},
+        _now(),
+        [("AAPL", "Apple")],
+    )
+    assert book.quotes["AAPL"].markets == frozenset({"nasdaq", "dow", "nasdaq100"})
+    assert book.quotes["SBLK"].markets == frozenset({"nasdaq"})
+    assert "nasdaq100" not in book.quotes["JPM"].markets
+
+
 def test_live_quote_replaces_the_stale_screener_price() -> None:
     rows = [
         {
@@ -98,6 +128,13 @@ def test_live_quote_replaces_the_stale_screener_price() -> None:
     assert quote.change_pct == -0.85
     assert quote.market_cap == 2_000_000_000
     assert quote.markets == frozenset({"nasdaq"})
+
+
+def test_nasdaq_temperature_uses_the_nasdaq_100_level() -> None:
+    from warrenia.dashboard.fetch import INDEX_SYMBOLS
+
+    assert INDEX_SYMBOLS["nasdaq"] == "^NDX"
+    assert INDEX_SYMBOLS["dow"] == "^DJI"
 
 
 def test_yahoo_index_keeps_level_and_day_change() -> None:
@@ -206,6 +243,11 @@ def test_index_level_sits_left_of_its_change() -> None:
     header = page.dow_level.parentWidget().layout().itemAt(0).layout()
     shown = [header.itemAt(index).widget() for index in range(header.count())]
     assert shown.index(page.dow_level) < shown.index(page.dow_change)
+    assert page.nasdaq_title.text() == "Nasdaq 100"
+    member = MarketQuote("AAPL", "Apple", 100, 1.5, 5_000, frozenset({"nasdaq", "nasdaq100"}))
+    other = MarketQuote("SBLK", "Star", 20, -1, 4_000, frozenset({"nasdaq"}))
+    page.set_book(MarketBook(updated_at=_now(), quotes={"AAPL": member, "SBLK": other}))
+    assert [quote.symbol for quote in page.nasdaq_map._quotes] == ["AAPL"]
     page.close()
     app.processEvents()
 
