@@ -1,30 +1,30 @@
-Instaladores de WarrenIA 0.5.0. El repositorio es privado, así que esta release solo la ven quienes tienen acceso.
+Instaladores de WarrenIA 0.5.1. El repositorio es privado, así que esta release solo la ven quienes tienen acceso.
 
 Al abrir la aplicación, si hay una versión más nueva, propone instalarla y vuelve a abrirse sola. En Linux elige el AppImage de la arquitectura de la máquina; en Windows, el instalador x64 o arm64.
 
 ## Novedades
-- Configuración incluye una escala de la interfaz del 80 % al 150 %.
-- El detalle de una compra muestra cuatro miniaturas a la derecha: 1 hora/1 mes, 1 día/6 meses, 1 día/1 año y 1 semana/5 años. Al pulsar una, pasa al gráfico grande.
-- La aplicación usa el icono de la W verde.
-- Exportación incluye una columna para diseñar prompts de IA. La plantilla por defecto queda siempre al final y se puede copiar al portapapeles.
-- Tras ejecutar el screener aparece Exportar. Abre el diálogo de carpeta y guarda ahí el CSV y el Excel.
+- En el panel, el nivel de Dow Jones y del Nasdaq Composite queda a la izquierda de la variación del día.
+- En el detalle de una compra, un icono de la gráfica la amplía sobre el texto y la restaura.
+- Las miniaturas mantienen su separación. Si la columna del detalle se queda corta, se ocultan desde abajo.
+- En la línea de tiempo, la hora de Nueva York queda arriba y la local abajo.
+- El prompt se copia con un icono, sin el texto Copiar.
 
 ## Windows x64
-Ejecuta WarrenIA-Setup-0.5.0-windows-x64.exe. El asistente, en español, instala la aplicación para el usuario actual y crea el acceso en el escritorio y el menú Inicio.
+Ejecuta WarrenIA-Setup-0.5.1-windows-x64.exe. El asistente, en español, instala la aplicación para el usuario actual y crea el acceso en el escritorio y el menú Inicio.
 
 ## Windows arm64
-Ejecuta WarrenIA-Setup-0.5.0-windows-arm64.exe en un Windows ARM. La instalación es la misma que en x64.
+Ejecuta WarrenIA-Setup-0.5.1-windows-arm64.exe en un Windows ARM. La instalación es la misma que en x64.
 
 ## Linux x64
 Haz ejecutable el AppImage y ábrelo:
 
-chmod +x WarrenIA-0.5.0-x86_64.AppImage
-./WarrenIA-0.5.0-x86_64.AppImage
+chmod +x WarrenIA-0.5.1-x86_64.AppImage
+./WarrenIA-0.5.1-x86_64.AppImage
 
 ## Linux arm64
 Haz ejecutable el AppImage y ábrelo:
 
-chmod +x WarrenIA-0.5.0-aarch64.AppImage
-./WarrenIA-0.5.0-aarch64.AppImage
+chmod +x WarrenIA-0.5.1-aarch64.AppImage
+./WarrenIA-0.5.1-aarch64.AppImage
 
 La caché, la simulación y las exportaciones se guardan en el perfil del usuario. La búsqueda de actualizaciones usa la sesión de gh o un token de lectura del repositorio en el archivo github_token de esa carpeta.
