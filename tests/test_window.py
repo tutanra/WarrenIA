@@ -67,11 +67,22 @@ def test_window_opens_with_the_default_screen() -> None:
         "1 sem · 5 años",
     ]
     column = window.simulation._overview_column
-    assert column.stretch(column.count() - 1) > 0
-    for index, slot in enumerate(window.simulation._overviews):
-        assert column.stretch(index) == 0
+    gaps = window.simulation._overview_gaps
+    slots = window.simulation._overviews
+    assert len(gaps) == 3
+    gap_height = gaps[0].minimumHeight()
+    assert gap_height > 0
+    assert all(gap.minimumHeight() == gap.maximumHeight() == gap_height for gap in gaps)
+    for slot in slots:
         assert slot.minimumHeight() == slot.maximumHeight()
-        assert slot.minimumHeight() > slot.chart.minimumHeight()
+        assert slot.minimumHeight() > 0
+    one = slots[0].maximumHeight()
+    two = one + gap_height + slots[1].maximumHeight()
+    assert column.visible_count(one) == 1
+    assert column.visible_count(two - 1) == 1
+    assert column.visible_count(two) == 2
+    assert column.visible_count(10**6) == 4
+    assert column.visible_count(0) == 0
     window.simulation._overviews[3].clicked.emit("1wk", "5y")
     assert window.simulation._interval == "1wk"
     assert window.simulation._chart_range == "5y"

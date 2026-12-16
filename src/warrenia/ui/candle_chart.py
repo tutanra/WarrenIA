@@ -39,7 +39,7 @@ class CandleChart(QWidget):
         if self.fit_button is None:
             return
         self.fit_button.setIcon(icon)
-        self.fit_button.setIconSize(QSize(px(14), px(14)))
+        self.fit_button.setIconSize(QSize(px(18), px(18)))
         self.fit_button.setToolTip(tip)
         self._place_fit_button()
 
@@ -51,27 +51,39 @@ class CandleChart(QWidget):
         button = self.fit_button
         if button is None:
             return
-        side = px(22)
+        side = px(28)
         margin = px(4)
         button.setFixedSize(side, side)
-        button.setIconSize(QSize(px(14), px(14)))
-        # Esquina superior de la zona de precios, a la izquierda del eje.
-        button.move(max(margin, self.width() - px(56) - side - margin), margin)
+        button.setIconSize(QSize(px(18), px(18)))
+        # Debajo de la primera línea de precios, a la izquierda del eje.
+        line = px(22 if self._caption else 8)
+        button.move(max(margin, self.width() - px(56) - side - margin), line + px(8))
         button.raise_()
 
     def apply_scale(self) -> None:
         if self._compact:
-            self.setMinimumHeight(px(36))
+            self.setMinimumHeight(px(12))
             self.setMinimumWidth(0)
         else:
             self.setMinimumHeight(px(220))
         self._place_fit_button()
         self.update()
 
+    def sizeHint(self) -> QSize:  # noqa: N802
+        if self._compact:
+            return QSize(px(120), px(36))
+        return super().sizeHint()
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        if self._compact:
+            return QSize(0, px(12))
+        return super().minimumSizeHint()
+
     def set_status(self, text: str) -> None:
         self._status = text
         self._caption = ""
         self._frame = pd.DataFrame()
+        self._place_fit_button()
         self.update()
 
     def set_candles(
@@ -88,6 +100,7 @@ class CandleChart(QWidget):
         self._interval = interval
         self._range = range_id
         self._status = "" if not self._frame.empty else "Sin velas en ese rango."
+        self._place_fit_button()
         self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802

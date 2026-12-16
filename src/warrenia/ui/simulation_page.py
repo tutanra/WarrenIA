@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from PyQt6.QtCore import QDate, QTime, Qt, QThread, pyqtSignal
+from PyQt6.QtCore import QDate, QSize, QTime, Qt, QThread, pyqtSignal
 from PyQt6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -290,20 +290,19 @@ class SimulationPage(QWidget):
         self._fit_range()
         self.detail_chart = CandleChart(expandable=True)
         self.detail_chart.fit_requested.connect(self._toggle_chart_fit)
-        chart_row = QHBoxLayout()
-        chart_row.setSpacing(8)
-        chart_row.addWidget(self.detail_chart, 1)
-        overviews = QVBoxLayout()
-        overviews.setSpacing(6)
-        self._overview_column = overviews
         self._overviews: list[_OverviewSlot] = []
+        self._overview_gaps: list[_OverviewGap] = []
         for interval, range_id in OVERVIEWS:
+            if self._overviews:
+                self._overview_gaps.append(_OverviewGap())
             slot = _OverviewSlot(interval, range_id)
             slot.clicked.connect(self._choose_overview)
             self._overviews.append(slot)
-            overviews.addWidget(slot)
-        overviews.addStretch(1)
-        chart_row.addLayout(overviews)
+        self._overview_column = _OverviewColumn(self._overviews, self._overview_gaps)
+        chart_side = QVBoxLayout()
+        chart_side.setContentsMargins(0, 0, 0, 0)
+        chart_side.setSpacing(8)
+        chart_side.addWidget(self.detail_chart, 1)
         self.detail_facts = QWidget()
         grid = QGridLayout(self.detail_facts)
         grid.setContentsMargins(0, 4, 0, 0)
@@ -333,11 +332,15 @@ class SimulationPage(QWidget):
             row, column = divmod(index, 3)
             grid.addWidget(caption, row * 2, column)
             grid.addWidget(value, row * 2 + 1, column)
+        chart_side.addWidget(self.detail_facts)
+        body = QHBoxLayout()
+        body.setSpacing(8)
+        body.addLayout(chart_side, 1)
+        body.addWidget(self._overview_column)
         layout.addLayout(head)
         layout.addWidget(self.detail_situation)
         layout.addLayout(controls)
-        layout.addLayout(chart_row, 1)
-        layout.addWidget(self.detail_facts)
+        layout.addLayout(body, 1)
         self._sync_chart_fit()
         self.detail.hide()
         return self.detail
@@ -435,6 +438,9 @@ class SimulationPage(QWidget):
         self._sync_chart_fit()
         for slot in self._overviews:
             slot.apply_scale()
+        for gap in self._overview_gaps:
+            gap.apply_scale()
+        self._overview_column.apply_scale()
         self._show(self._rows)
 
     def _toggle_purchase_amount(self, checked: bool) -> None:
@@ -757,15 +763,9 @@ class _OverviewSlot(QFrame):
         self._fit_to_chart()
 
     def _fit_to_chart(self) -> None:
-        """Alto justo para la leyenda y la gráfica, sin estirar si sobra sitio."""
-        layout = self.layout()
-        margins = layout.contentsMargins()
-        spacing = layout.spacing()
-        height = margins.top() + margins.bottom() + spacing * 2
-        height += self.caption.sizeHint().height()
-        height += self.change.sizeHint().height()
-        height += self.chart.minimumHeight()
-        self.setFixedHeight(height)
+        """Alto fijo de la miniatura. Si no cabe, se oculta; no se aplasta."""
+        hint = max(self.layout().sizeHint().height(), 1)
+        self.setFixedHeight(hint)
 
     def show_loading(self) -> None:
         self._has_change = False
@@ -811,6 +811,73 @@ class _OverviewSlot(QFrame):
         if event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit(self.interval, self.range_id)
         super().mousePressEvent(event)
+
+
+class _OverviewColumn(QWidget):
+    """Columna de miniaturas. Si falta alto, oculta las de abajo."""
+
+    def __init__(self, slots: list[_OverviewSlot], gaps: list[_OverviewGap]) -> None:
+        super().__init__()
+        self._slots = slots
+        self._gaps = gaps
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Ignored)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        for index, slot in enumerate(slots):
+            if index:
+                layout.addWidget(gaps[index - 1])
+            layout.addWidget(slot)
+        layout.addStretch(1)
+        self.apply_scale()
+
+    def apply_scale(self) -> None:
+        width = self._slots[0].width() if self._slots else px(148)
+        self.setFixedWidth(width)
+        self.fit()
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return QSize(self.width() or px(148), 0)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self.fit()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self.fit()
+
+    def visible_count(self, height: int) -> int:
+        used = 0
+        count = 0
+        for index, slot in enumerate(self._slots):
+            need = slot.maximumHeight()
+            extra = 0 if index == 0 else self._gaps[index - 1].minimumHeight()
+            if used + extra + need > height:
+                break
+            used += extra + need
+            count += 1
+        return count
+
+    def fit(self) -> None:
+        visible = self.visible_count(self.height())
+        for index, slot in enumerate(self._slots):
+            show = index < visible
+            slot.setVisible(show)
+            if index:
+                self._gaps[index - 1].setVisible(show)
+
+
+class _OverviewGap(QWidget):
+    """Hueco fijo entre miniaturas. No se cierra cuando la columna se acorta."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        self.apply_scale()
+
+    def apply_scale(self) -> None:
+        self.setFixedHeight(px(6))
 
 
 class _CourseCard(QFrame):
