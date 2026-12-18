@@ -7,9 +7,11 @@ from datetime import datetime, time, timedelta
 import pandas as pd
 import yfinance as yf
 
-from warrenia.data.yahoo import download_batch, split_download
+from warrenia.data.yahoo import HistoryCache, download_batch, split_download
 from warrenia.domain.calendar import NY, as_ny, trim_to_last_close
 from warrenia.indicators.ta import sma, wilder_rsi
+from warrenia.paths import cache_dir
+from warrenia.simulation.isin import Listing, resolve_order_symbol
 from warrenia.simulation.sheet import ImportedQuote
 from warrenia.simulation.when import price_as_of
 
@@ -41,6 +43,125 @@ def closes_from_frames(
     return quotes
 
 
+def prepare_purchase(
+    orders: list[tuple[str, float]],
+    moment: datetime | None = None,
+    currency: str = "USD",
+) -> tuple[list[tuple[str, float]], dict[str, ImportedQuote], list[str]]:
+    """Traduce los ISIN a la divisa pedida y descarga el precio de cada compra."""
+    resolved: list[tuple[str, float]] = []
+    notes: list[str] = []
+    chosen: dict[str, Listing] = {}
+    for symbol, amount in orders:
+        listing = resolve_order_symbol(symbol, currency)
+        if listing is None:
+            notes.append(f"{symbol} no tiene cotización en {currency}.")
+            continue
+        if listing.symbol != symbol:
+            notes.append(f"{symbol} cotiza como {listing.symbol} ({listing.name}, {listing.currency}).")
+        resolved.append((listing.symbol, amount))
+        if listing.symbol != symbol or listing.name:
+            chosen[listing.symbol] = listing
+    quotes = download_purchase_quotes([symbol for symbol, _amount in resolved], moment)
+    for symbol, listing in chosen.items():
+        quote = quotes.get(symbol)
+        if quote is None:
+            continue
+        quotes[symbol] = _with_listing(quote, listing)
+    return resolved, quotes, notes
+
+
+def prepare_stated_purchase(
+    symbol: str,
+    shares: float,
+    price: float,
+    moment: datetime,
+    currency: str = "USD",
+) -> tuple[list[tuple[str, float]], dict[str, ImportedQuote], list[str], dict[str, float]]:
+    """Registra títulos y precio indicados. El ISIN se traduce a la divisa pedida."""
+    listing = resolve_order_symbol(symbol, currency)
+    if listing is None:
+        return [], {}, [f"{symbol} no tiene cotización en {currency}."], {}
+    notes: list[str] = []
+    if listing.symbol != symbol:
+        notes.append(f"{symbol} cotiza como {listing.symbol} ({listing.name}, {listing.currency}).")
+    name = listing.name if listing.name and listing.name.upper() != listing.symbol.upper() else listing.symbol
+    quote = ImportedQuote(
+        symbol=listing.symbol,
+        name=name,
+        session_date=moment.date(),
+        close=price,
+        currency=listing.currency or "USD",
+    )
+    _remember([listing.symbol])
+    return [(listing.symbol, shares * price)], {listing.symbol: quote}, notes, {listing.symbol: shares}
+
+
+def _with_listing(quote: ImportedQuote, listing: Listing) -> ImportedQuote:
+    name = listing.name if listing.name and listing.name.upper() != quote.symbol.upper() else quote.name
+    return ImportedQuote(
+        symbol=quote.symbol,
+        name=name,
+        session_date=quote.session_date,
+        close=quote.close,
+        sma_200=quote.sma_200,
+        rsi_14=quote.rsi_14,
+        change_pct=quote.change_pct,
+        currency=listing.currency or quote.currency or "USD",
+    )
+
+
+def _remember(symbols: list[str]) -> None:
+    """Deja el histórico diario en caché para que la gráfica exista al momento de comprar."""
+    if not symbols:
+        return
+    _store_history(download_batch(symbols))
+
+
+def _store_history(frames: dict[str, pd.DataFrame]) -> None:
+    cache = HistoryCache(cache_dir())
+    for symbol, frame in frames.items():
+        if frame is None or frame.empty:
+            continue
+        try:
+            cache.write(symbol, frame)
+        except (OSError, ValueError, KeyError):
+            continue
+
+
+def cached_closes(
+    symbols: list[str],
+    currencies: dict[str, str] | None = None,
+) -> dict[str, ImportedQuote]:
+    """Último cierre ya guardado, para valorar la compra antes del refresco del mercado."""
+    cache = HistoryCache(cache_dir())
+    frames: dict[str, pd.DataFrame] = {}
+    for symbol in symbols:
+        frame = cache.read(symbol)
+        if frame is not None and not frame.empty:
+            frames[symbol] = frame
+    quotes = closes_from_frames(frames)
+    if not currencies:
+        return quotes
+    stamped: dict[str, ImportedQuote] = {}
+    for symbol, quote in quotes.items():
+        unit = currencies.get(symbol) or quote.currency
+        if not unit or unit == quote.currency:
+            stamped[symbol] = quote
+            continue
+        stamped[symbol] = ImportedQuote(
+            symbol=quote.symbol,
+            name=quote.name,
+            session_date=quote.session_date,
+            close=quote.close,
+            sma_200=quote.sma_200,
+            rsi_14=quote.rsi_14,
+            change_pct=quote.change_pct,
+            currency=unit,
+        )
+    return stamped
+
+
 def download_purchase_quotes(
     symbols: list[str],
     moment: datetime | None = None,
@@ -48,6 +169,7 @@ def download_purchase_quotes(
     if not symbols:
         return {}
     frames = download_batch(symbols)
+    _store_history(frames)
     if moment is None:
         return closes_from_frames(frames)
     return quotes_as_of(frames, moment, _download_intraday(symbols, moment))

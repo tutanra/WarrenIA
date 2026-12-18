@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout, QWidget
 
 from warrenia.ui.theme import THEMES, Palette, px
 
@@ -11,6 +11,8 @@ from warrenia.ui.theme import THEMES, Palette, px
 class SettingsPage(QWidget):
     chosen = pyqtSignal(str)
     scaled = pyqtSignal(float)
+    export_requested = pyqtSignal()
+    import_requested = pyqtSignal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -29,6 +31,7 @@ class SettingsPage(QWidget):
         for kind, heading in (("Oscuro", "Temas oscuros"), ("Claro", "Temas claros")):
             layout.addWidget(self._section(heading, [theme for theme in THEMES if theme.kind == kind]))
         layout.addWidget(self._scale_section())
+        layout.addWidget(self._simulation_section())
         layout.addStretch(1)
 
     def set_current(self, theme_id: str) -> None:
@@ -101,6 +104,32 @@ class SettingsPage(QWidget):
             return
         self.scale_value.setText(f"{snapped} %")
         self.scaled.emit(snapped / 100)
+
+    def _simulation_section(self) -> QWidget:
+        block = QWidget()
+        layout = QVBoxLayout(block)
+        layout.setContentsMargins(0, 8, 0, 0)
+        layout.setSpacing(8)
+        title = QLabel("Simulación")
+        title.setObjectName("phaseTitle")
+        hint = QLabel(
+            "Exporta las compras a un archivo JSON o recupéralas. La importación sustituye la simulación actual."
+        )
+        hint.setObjectName("muted")
+        hint.setWordWrap(True)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        export_button = QPushButton("Exportar")
+        export_button.clicked.connect(self.export_requested.emit)
+        import_button = QPushButton("Importar")
+        import_button.clicked.connect(self.import_requested.emit)
+        row.addWidget(export_button)
+        row.addWidget(import_button)
+        row.addStretch(1)
+        layout.addWidget(title)
+        layout.addWidget(hint)
+        layout.addLayout(row)
+        return block
 
 
 class _ThemeCard(QFrame):

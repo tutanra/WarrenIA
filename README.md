@@ -26,7 +26,7 @@ A la derecha hay una columna de prompts para analizar esa hoja con una IA. Se pu
 
 ## Simulación
 
-Registra compras de papel. En el campo de tickers vale un símbolo (`AAPL`), varios separados por coma (`AAPL, MSFT`) o un importe propio por símbolo (`AAPL:1500, MSFT:800`). La aportación, 1.000 USD si no se cambia, se usa en cada ticker que no lleve cifra. La casilla **Importe de la compra** sustituye esa aportación por otro importe para esa orden.
+Registra compras de papel. En el campo de tickers vale un símbolo (`AAPL`), varios separados por coma (`AAPL, MSFT`), un importe propio por símbolo (`AAPL:1500, MSFT:800`) o un ISIN de ETC o fondo (`IE00B4ND3602`). La divisa (USD, EUR o GBP) elige la cotización y se guarda con la compra. La aportación, 1.000 si no se cambia, se usa en cada ticker que no lleve cifra. La casilla **Importe de la compra** pide títulos y precio en esa divisa. Cada tarjeta se puede modificar o borrar.
 
 El día y la hora fijan el precio: el de esa hora, o el último cierre anterior si el mercado estaba cerrado. Cada compra muestra su recorrido. Al pulsarla se abre el detalle, con cuatro miniaturas (1 hora / 1 mes, 1 día / 6 meses, 1 día / 1 año y 1 semana / 5 años). Pulsar una miniatura la pasa al gráfico grande. Ahí se elige la duración de la vela (5 min, 1 hora, 1 día, 1 sem) y el rango visible.
 
@@ -34,7 +34,7 @@ Las posiciones quedan en `portfolio/posiciones.json`.
 
 ## Configuración
 
-Elige el tema y la escala de la interfaz. Hay cuatro temas oscuros (Grafito, Medianoche, Nord, Drácula) y cuatro claros (Papel, Nieve, Solar, Lino). La escala va del 80 % al 150 %, en saltos del 10 %. El cambio se aplica al momento y se recuerda al volver a abrir el programa.
+Elige el tema y la escala de la interfaz. Hay cuatro temas oscuros (Grafito, Medianoche, Nord, Drácula) y cuatro claros (Papel, Nieve, Solar, Lino). La escala va del 80 % al 150 %, en saltos del 10 %. El cambio se aplica al momento y se recuerda al volver a abrir el programa. Desde aquí también se exporta e importa la simulación en JSON.
 
 ## Origen de los datos
 
@@ -63,4 +63,4 @@ En desarrollo, la caché, la configuración, la simulación y las exportaciones 
 
 Al abrir la aplicación instalada, si hay una versión más nueva en la release del repositorio, propone instalarla y vuelve a abrirse sola. En Windows elige el instalador x64 o arm64; en Linux, el AppImage de la arquitectura de la máquina.
 
-El repositorio es privado. La búsqueda usa, por este orden, la variable `WARRENIA_GITHUB_TOKEN`, el archivo `github_token` de la carpeta de trabajo o la sesión de `gh`.
+El repositorio es público. Si hace falta un token (por ejemplo un fork privado), la búsqueda usa, por este orden, la variable `WARRENIA_GITHUB_TOKEN`, el archivo `github_token` de la carpeta de trabajo o la sesión de `gh`.

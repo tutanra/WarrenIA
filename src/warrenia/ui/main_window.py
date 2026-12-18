@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
     QHeaderView,
     QLabel,
     QMainWindow,
+    QMessageBox,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
@@ -227,6 +228,10 @@ class MainWindow(QMainWindow):
         self.settings_page.set_scale(ui_scale())
         self.settings_page.chosen.connect(self._apply_theme)
         self.settings_page.scaled.connect(self._apply_scale)
+        self.settings_page.export_requested.connect(self._export_simulation)
+        self.settings_page.import_requested.connect(self._import_simulation)
+        self.simulation.purchased.connect(self.refresh_market)
+        self._refresh_pending = False
         self.stack.addWidget(self.settings_page)
         outer.addWidget(self.stack, 1)
         self.book = load_market_book()
@@ -566,6 +571,49 @@ class MainWindow(QMainWindow):
             app.setStyleSheet(sheet)
         self.setStyleSheet(sheet)
 
+    def _export_simulation(self) -> None:
+        path, _selected = QFileDialog.getSaveFileName(
+            self,
+            "Exportar simulación",
+            str(self._export_folder / "simulacion.json"),
+            "JSON (*.json)",
+        )
+        if not path:
+            return
+        destination = Path(path)
+        if destination.suffix.lower() != ".json":
+            destination = destination.with_suffix(".json")
+        count = self.simulation.export_portfolio(destination)
+        self._export_folder = destination.parent
+        self._append_log(f"Simulación exportada ({count} compras): {destination}")
+
+    def _import_simulation(self) -> None:
+        path, _selected = QFileDialog.getOpenFileName(
+            self,
+            "Importar simulación",
+            str(self._export_folder),
+            "JSON (*.json)",
+        )
+        if not path:
+            return
+        if self.simulation.portfolio.positions:
+            answer = QMessageBox.question(
+                self,
+                "Importar simulación",
+                "Esto sustituye las compras actuales.",
+                QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            if answer != QMessageBox.StandardButton.Ok:
+                return
+        try:
+            count = self.simulation.import_portfolio(Path(path))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            QMessageBox.warning(self, "Importar simulación", "El archivo no es una simulación válida.")
+            return
+        self._append_log(f"Simulación importada ({count} compras): {path}")
+        self.refresh_market()
+
     def _apply_theme(self, theme_id: str) -> None:
         palette = theme_by_id(theme_id)
         use_palette(palette)
@@ -595,15 +643,23 @@ class MainWindow(QMainWindow):
 
     def refresh_market(self) -> None:
         if self._market_worker is not None and self._market_worker.isRunning():
+            self._refresh_pending = True
             return
+        self._refresh_pending = False
         self.refresh_button.setEnabled(False)
         self.dashboard.set_status("Actualizando cotizaciones…")
         self._market_worker = MarketWorker(list(self.simulation.portfolio.positions), self.book)
         self._market_worker.preview.connect(self._on_market)
         self._market_worker.finished_ok.connect(self._on_market)
         self._market_worker.failed.connect(self._on_market_failed)
-        self._market_worker.finished.connect(lambda: self.refresh_button.setEnabled(True))
+        self._market_worker.finished.connect(self._market_finished)
         self._market_worker.start()
+
+    def _market_finished(self) -> None:
+        self.refresh_button.setEnabled(True)
+        if self._refresh_pending:
+            self._refresh_pending = False
+            QTimer.singleShot(0, self.refresh_market)
 
     def _on_market(self, book: object) -> None:
         from warrenia.dashboard.model import MarketBook

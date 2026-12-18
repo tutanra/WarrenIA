@@ -1,4 +1,4 @@
-"""Comprueba la release privada y elige el instalador de esta plataforma."""
+"""Comprueba la última release y elige el instalador de esta plataforma."""
 
 from __future__ import annotations
 

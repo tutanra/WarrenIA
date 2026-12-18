@@ -20,6 +20,7 @@ class CourseChart(QWidget):
         self._buy: float | None = None
         self._bought: float | None = None
         self._current: float | None = None
+        self._currency = ""
         self.setStyleSheet("background: transparent;")
         self.apply_scale()
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
@@ -30,11 +31,13 @@ class CourseChart(QWidget):
         buy_price: float | None,
         bought: float | None = None,
         current: float | None = None,
+        currency: str = "",
     ) -> None:
         self._series = list(series)
         self._buy = buy_price
         self._bought = bought
         self._current = current
+        self._currency = currency
         self.update()
 
     def apply_scale(self) -> None:
@@ -109,7 +112,7 @@ class CourseChart(QWidget):
         painter.drawText(
             QRectF(area.left(), area.top(), area.width(), px(14)),
             int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
-            f"Compra {_money(self._bought)}",
+            f"Compra {_money(self._bought, self._currency)}",
         )
         if self._current is None or self._bought is None or self._current == self._bought:
             tone = palette.muted
@@ -121,11 +124,12 @@ class CourseChart(QWidget):
         painter.drawText(
             QRectF(area.left(), area.top() + px(14), area.width(), px(14)),
             int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
-            f"Actual {_money(self._current)}",
+            f"Actual {_money(self._current, self._currency)}",
         )
 
 
-def _money(value: float | None) -> str:
+def _money(value: float | None, currency: str = "") -> str:
     if value is None:
         return "—"
-    return f"{value:,.2f}"
+    text = f"{value:,.2f}"
+    return f"{text} {currency}" if currency else text

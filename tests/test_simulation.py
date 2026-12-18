@@ -10,7 +10,7 @@ import pandas as pd
 from warrenia.domain.calendar import NY
 from warrenia.simulation.course import position_course
 from warrenia.simulation.market import quotes_as_of
-from warrenia.simulation.orders import parse_orders
+from warrenia.simulation.orders import parse_one_symbol, parse_orders
 from warrenia.simulation.portfolio import Portfolio, load_portfolio, save_portfolio
 from warrenia.simulation.sheet import ImportedQuote, load_quotes
 from warrenia.simulation.when import price_as_of
@@ -83,6 +83,8 @@ def test_parse_one_ticker_many_tickers_and_inline_amounts() -> None:
     assert parse_orders("aapl", 1500) == [("AAPL", 1500)]
     assert parse_orders("AAPL, MSFT", 800) == [("AAPL", 800), ("MSFT", 800)]
     assert parse_orders("AAPL:1500, MSFT:800", 1) == [("AAPL", 1500.0), ("MSFT", 800.0)]
+    assert parse_orders("IE00B4ND3602", 1000) == [("IE00B4ND3602", 1000)]
+    assert parse_one_symbol("ie00b4nd3602") == "IE00B4ND3602"
 
 
 def test_buy_uses_imported_close_and_status_uses_a_later_sheet(tmp_path) -> None:
@@ -118,6 +120,24 @@ def test_buy_uses_imported_close_and_status_uses_a_later_sheet(tmp_path) -> None
     restored = load_portfolio(path)
     assert restored.positions["AAPL"].buy_price == 100
     assert restored.positions["MSFT"].contribution == 500
+
+
+def test_revise_replaces_the_lot_and_remove_drops_it() -> None:
+    portfolio = Portfolio()
+    portfolio.buy(
+        [("AAPL", 1000)],
+        {"AAPL": ImportedQuote("AAPL", "Apple", date(2026, 12, 11), 100)},
+    )
+    portfolio.revise("AAPL", 4, 50, datetime(2026, 12, 12, 15, 30, tzinfo=NY))
+    position = portfolio.positions["AAPL"]
+    assert position.shares == 4
+    assert position.buy_price == 50
+    assert position.contribution == 200
+    assert position.name == "Apple"
+    assert position.buy_session == date(2026, 12, 12)
+    assert portfolio.remove("AAPL")
+    assert portfolio.positions == {}
+    assert not portfolio.remove("AAPL")
 
 
 def test_second_purchase_averages_the_price() -> None:

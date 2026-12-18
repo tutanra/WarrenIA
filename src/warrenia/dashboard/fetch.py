@@ -179,6 +179,12 @@ def _fetch_many(symbols: list[str], workers: int = 4) -> dict[str, MarketQuote]:
 
 
 def _fetch_one(symbol: str) -> MarketQuote | None:
+    if "." in symbol:
+        return _fetch_yahoo_quote(symbol)
+    return _fetch_nasdaq(symbol)
+
+
+def _fetch_nasdaq(symbol: str) -> MarketQuote | None:
     try:
         info = get_json(
             f"https://api.nasdaq.com/api/quote/{symbol}/info",
@@ -202,6 +208,39 @@ def _fetch_one(symbol: str) -> MarketQuote | None:
         )
     except (RuntimeError, TypeError, ValueError):
         return None
+
+
+def _fetch_yahoo_quote(symbol: str) -> MarketQuote | None:
+    """ETC y fondos cotizan en Yahoo con el sufijo de la bolsa, no en Nasdaq."""
+    try:
+        response = requests.get(
+            f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}",
+            params={"interval": "1d", "range": "5d"},
+            headers=HEADERS,
+            timeout=20,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        results = (payload.get("chart") or {}).get("result") or []
+    except (requests.RequestException, ValueError, TypeError):
+        return None
+    if not results or not isinstance(results[0], dict):
+        return None
+    meta = results[0].get("meta") or {}
+    price = parse_price(meta.get("regularMarketPrice"))
+    if price is None:
+        return None
+    change = parse_percent(meta.get("regularMarketChangePercent"))
+    name = str(meta.get("longName") or meta.get("shortName") or symbol)
+    return MarketQuote(
+        symbol=symbol,
+        name=clean_company_name(name, symbol),
+        price=price,
+        change_pct=0.0 if change is None else change,
+        market_cap=0.0,
+        markets=frozenset(),
+        currency=str(meta.get("currency") or "USD"),
+    )
 
 
 def _market_cap(symbol: str) -> float:

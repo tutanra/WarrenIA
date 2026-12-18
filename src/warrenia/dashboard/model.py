@@ -17,6 +17,7 @@ class MarketQuote:
     change_pct: float
     market_cap: float
     markets: frozenset[str]
+    currency: str = "USD"
 
     def with_market(self, market: str) -> MarketQuote:
         return MarketQuote(
@@ -26,6 +27,7 @@ class MarketQuote:
             change_pct=self.change_pct,
             market_cap=self.market_cap,
             markets=self.markets | frozenset({market}),
+            currency=self.currency,
         )
 
     def with_live(self, live: MarketQuote) -> MarketQuote:
@@ -38,6 +40,7 @@ class MarketQuote:
             change_pct=live.change_pct,
             market_cap=self.market_cap or live.market_cap,
             markets=self.markets | live.markets,
+            currency=live.currency or self.currency,
         )
 
 

@@ -23,6 +23,7 @@ def save_market_book(book: MarketBook, path: Path | None = None) -> None:
                 "change_pct": quote.change_pct,
                 "market_cap": quote.market_cap,
                 "markets": sorted(quote.markets),
+                "currency": quote.currency,
             }
             for quote in sorted(book.quotes.values(), key=lambda item: item.symbol)
         ],
@@ -54,6 +55,7 @@ def load_market_book(path: Path | None = None) -> MarketBook | None:
                 change_pct=float(row.get("change_pct") or 0),
                 market_cap=float(row.get("market_cap") or 0),
                 markets=frozenset(str(item) for item in row.get("markets") or []),
+                currency=str(row.get("currency") or "USD"),
             )
         indexes = _load_indexes(payload.get("indexes"))
     except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError):

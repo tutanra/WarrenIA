@@ -3,6 +3,14 @@
 from __future__ import annotations
 
 
+def parse_one_symbol(text: str) -> str:
+    """Un solo ticker o ISIN, sin importe al lado."""
+    chunks = [part.strip() for part in text.replace(";", ",").split(",") if part.strip()]
+    if len(chunks) != 1 or any(separator in chunks[0] for separator in (":", "=", " ")):
+        raise ValueError("Con importe de la compra indica un solo ticker o ISIN.")
+    return _clean_symbol(chunks[0])
+
+
 def parse_orders(text: str, default_amount: float) -> list[tuple[str, float]]:
     chunks = [part.strip() for part in text.replace(";", ",").split(",") if part.strip()]
     if not chunks:
@@ -38,7 +46,7 @@ def _split_chunk(chunk: str, default_amount: float) -> tuple[str, float]:
 def _clean_symbol(raw: str) -> str:
     symbol = raw.strip().upper()
     if not symbol or not symbol[0].isalpha():
-        raise ValueError(f"«{raw}» no es un ticker.")
+        raise ValueError(f"«{raw}» no es un ticker ni un ISIN.")
     return symbol
 
 

@@ -18,6 +18,7 @@ class ImportedQuote:
     sma_200: float | None = None
     rsi_14: float | None = None
     change_pct: float | None = None
+    currency: str = "USD"
 
 
 def load_quotes(path: Path) -> dict[str, ImportedQuote]:

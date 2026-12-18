@@ -36,12 +36,52 @@ def test_window_opens_with_the_default_screen() -> None:
     window._show_page("simulation")
     assert window.stack.currentWidget() is window.simulation
     assert window.simulation.buy_button.text() == "Comprar"
+    assert window.simulation.edit_button.text() == "Modificar"
+    assert window.simulation.delete_button.text() == "Borrar"
+    assert window.simulation.currency.currentText() == "USD"
+    assert [window.simulation.currency.itemText(index) for index in range(window.simulation.currency.count())] == [
+        "USD",
+        "EUR",
+        "GBP",
+    ]
+    from datetime import datetime
+
+    from warrenia.domain.calendar import NY
+    from warrenia.simulation.portfolio import Position
+    from warrenia.ui.simulation_page import _EditPosition
+
+    sample = Position(
+        "AAPL",
+        "Apple",
+        1000,
+        10,
+        100,
+        datetime(2026, 12, 11, 16, tzinfo=NY).date(),
+        datetime(2026, 12, 11, 16, tzinfo=NY),
+    )
+    dialog = _EditPosition(sample, window)
+    assert dialog.windowTitle() == "Modificar AAPL"
+    assert dialog.shares() == 10
+    assert dialog.price() == 100
+    dialog.close()
+    if window.simulation._cards:
+        from PyQt6.QtWidgets import QPushButton
+
+        texts = {button.text() for button in window.simulation._cards[0].findChildren(QPushButton)}
+        assert {"Modificar", "Borrar"} <= texts
     assert window.simulation.buy_date.displayFormat() == "dd/MM/yyyy"
     assert window.simulation.buy_time.displayFormat() == "HH:mm"
     assert window.simulation.use_purchase_amount.text() == "Importe de la compra"
     assert not window.simulation.use_purchase_amount.isChecked()
-    assert not window.simulation.purchase_amount.isVisible()
+    assert not window.simulation.amount.isHidden()
+    assert window.simulation.share_count.isHidden()
+    assert window.simulation.buy_price.isHidden()
     assert window.simulation._purchase_default() == window.simulation.amount.value()
+    window.simulation.use_purchase_amount.setChecked(True)
+    assert window.simulation.amount.isHidden()
+    assert not window.simulation.share_count.isHidden()
+    assert not window.simulation.buy_price.isHidden()
+    window.simulation.use_purchase_amount.setChecked(False)
     assert window.simulation._interval_buttons["1d"].isChecked()
     assert window.simulation._range_buttons["actual"].isChecked()
     assert window.simulation._range_buttons["5y"].text() == "5 años"
@@ -54,6 +94,11 @@ def test_window_opens_with_the_default_screen() -> None:
     assert window.settings_page.scale_slider.maximum() == 150
     assert window.settings_page.scale_slider.singleStep() == 10
     assert window.settings_page.scale_slider.value() == round(window.settings.ui_scale * 100)
+    from PyQt6.QtWidgets import QPushButton
+
+    labels = {button.text() for button in window.settings_page.findChildren(QPushButton)}
+    assert "Exportar" in labels
+    assert "Importar" in labels
     assert [(slot.interval, slot.range_id) for slot in window.simulation._overviews] == [
         ("1h", "1mo"),
         ("1d", "6mo"),

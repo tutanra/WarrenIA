@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from PyQt6.QtCore import QDate, QSize, QTime, Qt, QThread, pyqtSignal
 from PyQt6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
+    QComboBox,
     QDateEdit,
+    QDialog,
+    QDialogButtonBox,
     QDoubleSpinBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -39,9 +44,15 @@ from warrenia.simulation.candles import (
     range_change,
 )
 from warrenia.simulation.course import position_course
-from warrenia.simulation.market import download_purchase_quotes
-from warrenia.simulation.orders import parse_orders
-from warrenia.simulation.portfolio import Portfolio, Valuation, load_portfolio, save_portfolio
+from warrenia.simulation.orders import parse_one_symbol, parse_orders
+from warrenia.simulation.portfolio import (
+    Portfolio,
+    Position,
+    Valuation,
+    load_portfolio,
+    save_portfolio,
+    summarize_results,
+)
 from warrenia.simulation.sheet import ImportedQuote
 from warrenia.simulation.when import order_clock
 from warrenia.ui.candle_chart import CandleChart
@@ -114,19 +125,49 @@ class _QuoteWorker(QThread):
     finished_ok = pyqtSignal(object)
     failed = pyqtSignal(str)
 
-    def __init__(self, symbols: list[str], moment: datetime) -> None:
+    def __init__(
+        self,
+        orders: list[tuple[str, float]],
+        moment: datetime,
+        stated: tuple[float, float] | None = None,
+        currency: str = "USD",
+    ) -> None:
         super().__init__()
-        self.symbols = symbols
+        self.orders = orders
         self.moment = moment
+        self.stated = stated
+        self.currency = currency
 
     def run(self) -> None:
         try:
-            self.finished_ok.emit(download_purchase_quotes(self.symbols, self.moment))
+            from warrenia.simulation.market import cached_closes, prepare_purchase, prepare_stated_purchase
+
+            if self.stated is None:
+                orders, quotes, notes = prepare_purchase(self.orders, self.moment, self.currency)
+                shares: dict[str, float] = {}
+            else:
+                symbol = self.orders[0][0]
+                orders, quotes, notes, shares = prepare_stated_purchase(
+                    symbol,
+                    self.stated[0],
+                    self.stated[1],
+                    self.moment,
+                    self.currency,
+                )
+            latest = cached_closes(
+                [item for item, _amount in orders],
+                {item: quote.currency for item, quote in quotes.items()},
+            )
+            self.finished_ok.emit(
+                {"orders": orders, "quotes": quotes, "notes": notes, "shares": shares, "latest": latest}
+            )
         except Exception as exc:
             self.failed.emit(str(exc))
 
 
 class SimulationPage(QWidget):
+    purchased = pyqtSignal()
+
     def __init__(self) -> None:
         super().__init__()
         self.setObjectName("page")
@@ -152,7 +193,7 @@ class SimulationPage(QWidget):
         layout.setSpacing(12)
         layout.addWidget(self._build_bar())
         self.note = QLabel(
-            "Escribe los tickers, el día y la hora de la orden, y pulsa Comprar. "
+            "Escribe un ticker o un ISIN, el día y la hora de la orden, y pulsa Comprar. "
             "El precio es el de esa hora; si el mercado estaba cerrado, el último cierre anterior. "
             "Pulsa una gráfica para abrirla en detalle."
         )
@@ -176,42 +217,62 @@ class SimulationPage(QWidget):
         tickers_label = QLabel("Tickers")
         tickers_label.setObjectName("muted")
         self.tickers = QLineEdit()
-        self.tickers.setPlaceholderText("AAPL o AAPL, MSFT o AAPL:1500, MSFT:800")
+        self.tickers.setPlaceholderText("AAPL, MSFT:800 o IE00B4ND3602")
         amount_label = QLabel("Aportación")
         amount_label.setObjectName("muted")
+        self.amount_label = amount_label
         self.amount = _CompactAmount()
         self.amount.setRange(0, 100_000_000_000)
         self.amount.setDecimals(2)
         self.amount.setSingleStep(100)
         self.amount.setValue(1000)
         self.amount.setGroupSeparatorShown(True)
-        self.amount.setToolTip("Importe en USD para cada ticker que no lleve su propia cifra.")
-        unit = QLabel("USD")
-        unit.setObjectName("muted")
+        self.amount.setToolTip("Importe en la divisa elegida para cada ticker que no lleve su propia cifra.")
+        self.currency = QComboBox()
+        self.currency.addItems(["USD", "EUR", "GBP"])
+        self.currency.setToolTip("Divisa del importe, del precio y de la cotización.")
+        self.price_unit = QLabel("USD")
+        self.price_unit.setObjectName("muted")
+        self.price_unit.setVisible(False)
+        self.currency.currentTextChanged.connect(self.price_unit.setText)
         top.addWidget(tickers_label)
         top.addWidget(self.tickers, 1)
         self.use_purchase_amount = QCheckBox("Importe de la compra")
         self.use_purchase_amount.setToolTip(
-            "Márcalo para usar este importe en la compra. Si no, se usa la aportación."
+            "Oculta la aportación. La compra se registra con los títulos y el precio que indiques."
         )
-        self.purchase_amount = _CompactAmount()
-        self.purchase_amount.setRange(0, 100_000_000_000)
-        self.purchase_amount.setDecimals(2)
-        self.purchase_amount.setSingleStep(100)
-        self.purchase_amount.setValue(1000)
-        self.purchase_amount.setGroupSeparatorShown(True)
-        self.purchase_amount.setVisible(False)
-        self.purchase_amount.setToolTip("Importe de esta compra, en lugar de la aportación.")
-        self.purchase_unit = QLabel("USD")
-        self.purchase_unit.setObjectName("muted")
-        self.purchase_unit.setVisible(False)
+        self.share_label = QLabel("Títulos")
+        self.share_label.setObjectName("muted")
+        self.share_label.setVisible(False)
+        self.share_count = _CompactAmount()
+        self.share_count.setRange(0, 100_000_000_000)
+        self.share_count.setDecimals(4)
+        self.share_count.setSingleStep(1)
+        self.share_count.setValue(0)
+        self.share_count.setGroupSeparatorShown(True)
+        self.share_count.setVisible(False)
+        self.share_count.setToolTip("Número de títulos de esta compra.")
+        self.price_label = QLabel("Precio")
+        self.price_label.setObjectName("muted")
+        self.price_label.setVisible(False)
+        self.buy_price = _CompactAmount()
+        self.buy_price.setRange(0, 100_000_000_000)
+        self.buy_price.setDecimals(4)
+        self.buy_price.setSingleStep(0.01)
+        self.buy_price.setValue(0)
+        self.buy_price.setGroupSeparatorShown(True)
+        self.buy_price.setVisible(False)
+        self.buy_price.setToolTip("Precio de compra de cada título, en la divisa elegida.")
         self.use_purchase_amount.toggled.connect(self._toggle_purchase_amount)
         top.addWidget(amount_label)
         top.addWidget(self.amount)
-        top.addWidget(unit)
+        top.addWidget(self.currency)
         top.addWidget(self.use_purchase_amount)
-        top.addWidget(self.purchase_amount)
-        top.addWidget(self.purchase_unit)
+        top.addWidget(self.share_label)
+        top.addWidget(self.share_count)
+        top.addWidget(self.price_label)
+        top.addWidget(self.buy_price)
+        top.addWidget(self.price_unit)
         bottom = QHBoxLayout()
         day_label = QLabel("Día")
         day_label.setObjectName("muted")
@@ -271,6 +332,12 @@ class SimulationPage(QWidget):
         self.detail_change = QLabel("")
         head.addWidget(self.back_button)
         head.addWidget(self.detail_title, 1)
+        self.edit_button = QPushButton("Modificar")
+        self.edit_button.clicked.connect(self._edit_selected)
+        self.delete_button = QPushButton("Borrar")
+        self.delete_button.clicked.connect(self._delete_selected)
+        head.addWidget(self.edit_button)
+        head.addWidget(self.delete_button)
         head.addWidget(self.detail_change)
         self.detail_situation = QLabel("")
         self.detail_situation.setObjectName("muted")
@@ -313,6 +380,7 @@ class SimulationPage(QWidget):
             "Aportación",
             "Precio compra",
             "Títulos",
+            "Divisa",
             "Precio actual",
             "Valor actual",
             "Resultado",
@@ -360,6 +428,9 @@ class SimulationPage(QWidget):
     def _buy(self) -> None:
         if self._running():
             return
+        if self.use_purchase_amount.isChecked():
+            self._buy_stated()
+            return
         try:
             orders = parse_orders(self.tickers.text(), self._purchase_default())
         except ValueError as exc:
@@ -373,10 +444,54 @@ class SimulationPage(QWidget):
         self._bought_at = moment
         symbols = [symbol for symbol, _amount in orders]
         self.note.setText("Descargando el precio de " + ", ".join(symbols) + "…")
-        self._start(symbols)
+        self._start(orders)
+
+    def _buy_stated(self) -> None:
+        try:
+            symbol = parse_one_symbol(self.tickers.text())
+        except ValueError as exc:
+            self.note.setText(str(exc))
+            return
+        shares = float(self.share_count.value())
+        price = float(self.buy_price.value())
+        if shares <= 0:
+            self.note.setText("Indica cuántos títulos.")
+            return
+        if price <= 0:
+            self.note.setText("Indica el precio de compra.")
+            return
+        moment = self._chosen_moment()
+        if moment > datetime.now().astimezone() + timedelta(minutes=1):
+            self.note.setText("Esa hora todavía no ha llegado.")
+            return
+        self._orders = [(symbol, shares * price)]
+        self._bought_at = moment
+        self.note.setText(f"Registrando la compra de {symbol}…")
+        self._start(self._orders, (shares, price))
+
+    def export_portfolio(self, path: Path) -> int:
+        save_portfolio(self.portfolio, path)
+        return len(self.portfolio.positions)
+
+    def import_portfolio(self, path: Path) -> int:
+        if not path.is_file():
+            raise ValueError("El archivo no existe.")
+        loaded = load_portfolio(path)
+        self.portfolio = loaded
+        save_portfolio(self.portfolio, portfolio_path())
+        self._selected = None
+        self._show(self.portfolio.valuate(self._market_quotes))
+        count = len(loaded.positions)
+        self.note.setText(f"Simulación importada: {count} compras.")
+        return count
 
     def apply_book(self, book: MarketBook | None) -> None:
-        self._market_quotes = {} if book is None else _quotes_from_book(book)
+        incoming = {} if book is None else _quotes_from_book(book)
+        self._market_quotes = keep_position_quotes(
+            incoming,
+            self._market_quotes,
+            list(self.portfolio.positions),
+        )
         if self.portfolio.adopt_names(self._market_quotes):
             save_portfolio(self.portfolio, portfolio_path())
         if self._running():
@@ -385,29 +500,48 @@ class SimulationPage(QWidget):
         self._show(rows)
         if not rows:
             return
-        total = sum(row.result or 0 for row in rows if row.result is not None)
-        self.note.setText(
-            f"{len(rows)} compras. Resultado {total:,.2f} USD. "
-            "Pulsa una gráfica para abrirla en detalle."
-        )
+        text, _tone = summarize_results(rows)
+        if text:
+            self.note.setText(f"{len(rows)} compras. {text}. Pulsa una gráfica para abrirla en detalle.")
 
-    def _start(self, symbols: list[str]) -> None:
+    def _start(self, orders: list[tuple[str, float]], stated: tuple[float, float] | None = None) -> None:
         self._set_busy(True)
-        self._worker = _QuoteWorker(symbols, self._bought_at or self._chosen_moment())
+        self._worker = _QuoteWorker(orders, self._bought_at or self._chosen_moment(), stated, self._chosen_currency())
         self._worker.finished_ok.connect(self._on_quotes)
         self._worker.failed.connect(self._on_failed)
         self._worker.finished.connect(lambda: self._set_busy(False))
         self._worker.start()
 
-    def _on_quotes(self, quotes: object) -> None:
-        if not isinstance(quotes, dict):
+    def _on_quotes(self, payload: object) -> None:
+        if not isinstance(payload, dict):
             return
+        if "quotes" in payload and "orders" in payload:
+            quotes = payload["quotes"]
+            orders = payload["orders"]
+            prefix = [str(note) for note in payload.get("notes") or []]
+            shares = payload.get("shares") if isinstance(payload.get("shares"), dict) else None
+        else:
+            quotes = payload
+            orders = self._orders
+            prefix = []
+            shares = None
+        if not isinstance(quotes, dict) or not isinstance(orders, list):
+            return
+        self._orders = orders
+        latest = payload.get("latest") if isinstance(payload.get("latest"), dict) else {}
+        if latest:
+            self._market_quotes = keep_position_quotes(self._market_quotes, latest, list(latest))
         loaded = _with_company_names(quotes, self._market_quotes)
-        notes = self.portfolio.buy(self._orders, loaded, bought_at=self._bought_at)
+        notes = self.portfolio.buy(self._orders, loaded, bought_at=self._bought_at, shares_for=shares)
         save_portfolio(self.portfolio, portfolio_path())
-        self.tickers.clear()
+        if notes:
+            self.tickers.clear()
+            self._selected = None
         self._show(self.portfolio.valuate(_prefer_market(self._market_quotes, loaded)))
-        self.note.setText(" ".join(notes) if notes else "No se añadió ninguna compra.")
+        bought = " ".join(str(note) for note in notes)
+        self.note.setText(" ".join(part for part in (" ".join(prefix), bought) if part) or "No se añadió ninguna compra.")
+        if notes:
+            self.purchased.emit()
 
     def _on_failed(self, message: str) -> None:
         self.note.setText(f"No se pudieron descargar los precios: {message}")
@@ -418,11 +552,15 @@ class SimulationPage(QWidget):
     def _set_busy(self, busy: bool) -> None:
         self.buy_button.setEnabled(not busy)
         self.tickers.setEnabled(not busy)
-        self.amount.setEnabled(not busy)
+        self.amount.setEnabled(not busy and not self.use_purchase_amount.isChecked())
         self.use_purchase_amount.setEnabled(not busy)
-        self.purchase_amount.setEnabled(not busy and self.use_purchase_amount.isChecked())
+        stated = not busy and self.use_purchase_amount.isChecked()
+        self.share_count.setEnabled(stated)
+        self.buy_price.setEnabled(stated)
         self.buy_date.setEnabled(not busy)
         self.buy_time.setEnabled(not busy)
+        self.edit_button.setEnabled(not busy)
+        self.delete_button.setEnabled(not busy)
 
     def _show(self, rows: list[Valuation]) -> None:
         self._rows = rows
@@ -444,17 +582,26 @@ class SimulationPage(QWidget):
         self._show(self._rows)
 
     def _toggle_purchase_amount(self, checked: bool) -> None:
-        self.purchase_amount.setVisible(checked)
-        self.purchase_unit.setVisible(checked)
-        self.purchase_amount.setEnabled(checked and not self._running())
+        self.amount_label.setVisible(not checked)
+        self.amount.setVisible(not checked)
+        self.share_label.setVisible(checked)
+        self.share_count.setVisible(checked)
+        self.price_label.setVisible(checked)
+        self.buy_price.setVisible(checked)
+        self.price_unit.setVisible(checked)
+        running = self._running()
+        self.share_count.setEnabled(checked and not running)
+        self.buy_price.setEnabled(checked and not running)
         if checked:
-            self.purchase_amount.setValue(self.amount.value())
-            self.purchase_amount.setFocus()
+            self.share_count.setFocus()
 
     def _purchase_default(self) -> float:
         if self.use_purchase_amount.isChecked():
-            return float(self.purchase_amount.value())
+            return float(self.share_count.value() * self.buy_price.value())
         return float(self.amount.value())
+
+    def _chosen_currency(self) -> str:
+        return self.currency.currentText() or "USD"
 
     def _chosen_moment(self) -> datetime:
         day = self.buy_date.date()
@@ -480,6 +627,66 @@ class SimulationPage(QWidget):
         self._selected = None
         self._paint_detail()
 
+    def _edit_selected(self) -> None:
+        if self._selected:
+            self._edit_position(self._selected)
+
+    def _delete_selected(self) -> None:
+        if self._selected:
+            self._delete_position(self._selected)
+
+    def _edit_position(self, symbol: str) -> None:
+        if self._running():
+            return
+        position = self.portfolio.positions.get(symbol)
+        if position is None:
+            return
+        dialog = _EditPosition(position, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        moment = dialog.moment()
+        if moment > datetime.now().astimezone() + timedelta(minutes=1):
+            self.note.setText("Esa hora todavía no ha llegado.")
+            return
+        try:
+            self.portfolio.revise(symbol, dialog.shares(), dialog.price(), moment)
+        except (KeyError, ValueError) as exc:
+            self.note.setText(str(exc))
+            return
+        save_portfolio(self.portfolio, portfolio_path())
+        if self._selected == symbol:
+            updated = self.portfolio.positions[symbol]
+            self._interval = default_interval(updated.buy_at)
+            self._chart_range = "actual"
+            self._check(self._interval_buttons, self._interval)
+            self._check(self._range_buttons, self._chart_range)
+            self._fit_range()
+            self._candle_key = None
+            self._overview_key = None
+        self._show(self.portfolio.valuate(self._market_quotes))
+        self.note.setText(f"{symbol} actualizado.")
+
+    def _delete_position(self, symbol: str) -> None:
+        if self._running():
+            return
+        if symbol not in self.portfolio.positions:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Borrar compra",
+            f"Se elimina {symbol} de la simulación.",
+            QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Ok:
+            return
+        self.portfolio.remove(symbol)
+        save_portfolio(self.portfolio, portfolio_path())
+        if self._selected == symbol:
+            self._selected = None
+        self._show(self.portfolio.valuate(self._market_quotes))
+        self.note.setText(f"{symbol} eliminado.")
+
     def _rebuild_cards(self) -> None:
         while self.board_layout.count():
             item = self.board_layout.takeAt(0)
@@ -489,28 +696,31 @@ class SimulationPage(QWidget):
                 widget.setParent(None)
                 widget.deleteLater()
         self._cards = []
+        for row in range(self.board_layout.rowCount()):
+            self.board_layout.setRowStretch(row, 0)
         columns = 3
         for index, row in enumerate(self._rows):
             card = _CourseCard(row, _series_for(row))
             card.clicked.connect(self._select)
+            card.edit_requested.connect(self._edit_position)
+            card.delete_requested.connect(self._delete_position)
             self._cards.append(card)
             self.board_layout.addWidget(card, index // columns, index % columns)
         for column in range(columns):
             self.board_layout.setColumnStretch(column, 1)
-        self.board_layout.setRowStretch(self.board_layout.rowCount(), 1)
+        used = (len(self._rows) + columns - 1) // columns if self._rows else 0
+        self.board_layout.setRowStretch(used, 1)
+        self.board_layout.activate()
+        self.board.updateGeometry()
 
     def _paint_summary(self, rows: list[Valuation]) -> None:
-        priced = [row for row in rows if row.result is not None]
-        if not priced:
+        text, tone = summarize_results(rows)
+        if not text:
             self.summary.setText("")
             return
-        total = sum(row.result or 0 for row in priced)
-        contribution = sum(row.contribution for row in priced)
-        percent = total / contribution * 100 if contribution else 0
-        color = _tone_color(total)
-        self.summary.setText(f"Resultado {total:+,.2f} USD · {percent:+.2f}%")
+        self.summary.setText(text)
         self.summary.setStyleSheet(
-            f"color: {color}; background: transparent; font-size: {px(18)}px; font-weight: 600;"
+            f"color: {_tone_color(tone)}; background: transparent; font-size: {px(18)}px; font-weight: 600;"
         )
 
     def _paint_detail(self) -> None:
@@ -534,12 +744,13 @@ class SimulationPage(QWidget):
         )
         self.detail_situation.setText(row.situation)
         values = {
-            "Aportación": f"{row.contribution:,.2f} USD",
-            "Precio compra": f"{row.buy_price:,.2f}",
+            "Aportación": _priced(row.contribution, row.currency),
+            "Precio compra": _priced(row.buy_price, row.currency),
             "Títulos": f"{row.shares:,.4f}",
-            "Precio actual": _blank(row.current_price),
-            "Valor actual": _blank(row.market_value),
-            "Resultado": _signed(row.result),
+            "Divisa": row.currency,
+            "Precio actual": _priced(row.current_price, row.currency),
+            "Valor actual": _priced(row.market_value, row.currency),
+            "Resultado": _priced(row.result, row.currency, signed=True),
             "Resultado %": _signed(row.result_pct, suffix="%"),
             "Día y hora": order_clock(row.buy_at),
             "Sesión compra": row.buy_session.isoformat(),
@@ -708,6 +919,13 @@ def _blank(value: float | None, suffix: str = "") -> str:
     if value is None:
         return "—"
     return f"{value:,.2f}{suffix}"
+
+
+def _priced(value: float | None, currency: str, signed: bool = False) -> str:
+    if value is None:
+        return "—"
+    number = f"{value:+,.2f}" if signed else f"{value:,.2f}"
+    return f"{number} {currency}" if currency else number
 
 
 def _signed(value: float | None, suffix: str = "") -> str:
@@ -882,13 +1100,15 @@ class _OverviewGap(QWidget):
 
 class _CourseCard(QFrame):
     clicked = pyqtSignal(str)
+    edit_requested = pyqtSignal(str)
+    delete_requested = pyqtSignal(str)
 
     def __init__(self, row: Valuation, series: list[float]) -> None:
         super().__init__()
         self.symbol = row.symbol
         self.setObjectName("courseCard")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setMinimumSize(px(180), px(156))
+        self.setMinimumSize(px(180), px(188))
         if row.result is not None and row.result > 0:
             tone = "gain"
         elif row.result is not None and row.result < 0:
@@ -919,14 +1139,28 @@ class _CourseCard(QFrame):
         name.setMinimumWidth(0)
         name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         chart = CourseChart()
-        chart.set_course(series, row.buy_price, row.contribution, row.market_value)
-        prices = QLabel(f"{row.buy_price:,.2f}  →  {_blank(row.current_price)}")
+        chart.set_course(series, row.buy_price, row.contribution, row.market_value, row.currency)
+        prices = QLabel(f"{_priced(row.buy_price, row.currency)}  →  {_priced(row.current_price, row.currency)}")
         prices.setObjectName("muted")
+        actions = QHBoxLayout()
+        actions.setSpacing(6)
+        edit_button = QPushButton("Modificar")
+        edit_button.setObjectName("chip")
+        edit_button.clicked.connect(lambda: self.edit_requested.emit(self.symbol))
+        delete_button = QPushButton("Borrar")
+        delete_button.setObjectName("chip")
+        delete_button.clicked.connect(lambda: self.delete_requested.emit(self.symbol))
+        actions.addWidget(edit_button)
+        actions.addWidget(delete_button)
+        actions.addStretch(1)
         layout.addLayout(head)
         layout.addWidget(name)
         layout.addWidget(chart, 1)
         layout.addWidget(prices)
+        layout.addLayout(actions)
         for child in self.findChildren(QWidget):
+            if isinstance(child, QPushButton):
+                continue
             child.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
     def set_selected(self, selected: bool) -> None:
@@ -940,6 +1174,104 @@ class _CourseCard(QFrame):
         super().mousePressEvent(event)
 
 
+class _EditPosition(QDialog):
+    """Títulos, precio y momento de una compra ya registrada."""
+
+    def __init__(self, position: Position, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"Modificar {position.symbol}")
+        self._currency = position.currency or "USD"
+        layout = QVBoxLayout(self)
+        layout.setSpacing(8)
+        local = position.buy_at.astimezone()
+        self._shares = _CompactAmount()
+        self._shares.setRange(0, 100_000_000_000)
+        self._shares.setDecimals(4)
+        self._shares.setSingleStep(1)
+        self._shares.setValue(position.shares)
+        self._price = _CompactAmount()
+        self._price.setRange(0, 100_000_000_000)
+        self._price.setDecimals(4)
+        self._price.setSingleStep(0.01)
+        self._price.setValue(position.buy_price)
+        now = datetime.now().astimezone()
+        self._day = QDateEdit()
+        self._day.setCalendarPopup(True)
+        self._day.setDisplayFormat("dd/MM/yyyy")
+        self._day.setDate(QDate(local.year, local.month, local.day))
+        self._day.setMaximumDate(QDate(now.year, now.month, now.day))
+        self._clock = QTimeEdit()
+        self._clock.setDisplayFormat("HH:mm")
+        self._clock.setTime(QTime(local.hour, local.minute))
+        self._amount = QLabel("")
+        self._amount.setObjectName("muted")
+        self._shares.valueChanged.connect(self._sync_amount)
+        self._price.valueChanged.connect(self._sync_amount)
+        self._sync_amount()
+        form = QGridLayout()
+        form.setHorizontalSpacing(12)
+        form.setVerticalSpacing(8)
+        form.addWidget(QLabel("Títulos"), 0, 0)
+        form.addWidget(self._shares, 0, 1)
+        form.addWidget(QLabel("Precio"), 1, 0)
+        form.addWidget(self._price, 1, 1)
+        form.addWidget(QLabel("Día"), 2, 0)
+        form.addWidget(self._day, 2, 1)
+        form.addWidget(QLabel("Hora"), 3, 0)
+        form.addWidget(self._clock, 3, 1)
+        layout.addLayout(form)
+        layout.addWidget(self._amount)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
+        )
+        save = buttons.button(QDialogButtonBox.StandardButton.Save)
+        if save is not None:
+            save.setText("Guardar")
+        cancel = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        if cancel is not None:
+            cancel.setText("Cancelar")
+        buttons.accepted.connect(self._accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def shares(self) -> float:
+        return float(self._shares.value())
+
+    def price(self) -> float:
+        return float(self._price.value())
+
+    def moment(self) -> datetime:
+        day = self._day.date()
+        clock = self._clock.time()
+        zone = datetime.now().astimezone().tzinfo
+        return datetime(day.year(), day.month(), day.day(), clock.hour(), clock.minute(), tzinfo=zone)
+
+    def _sync_amount(self) -> None:
+        self._amount.setText(f"Aportación {self.shares() * self.price():,.2f} {self._currency}")
+
+    def _accept(self) -> None:
+        if self.shares() <= 0:
+            self._amount.setText("Indica cuántos títulos.")
+            return
+        if self.price() <= 0:
+            self._amount.setText("Indica el precio de compra.")
+            return
+        self.accept()
+
+
+def keep_position_quotes(
+    incoming: dict[str, ImportedQuote],
+    previous: dict[str, ImportedQuote],
+    symbols: list[str],
+) -> dict[str, ImportedQuote]:
+    """Conserva el precio de una compra si el listado nuevo todavía no la trae."""
+    merged = dict(incoming)
+    for symbol in symbols:
+        if symbol not in merged and symbol in previous:
+            merged[symbol] = previous[symbol]
+    return merged
+
+
 def _quotes_from_book(book: MarketBook) -> dict[str, ImportedQuote]:
     session = as_ny(book.updated_at).date()
     return {
@@ -949,6 +1281,7 @@ def _quotes_from_book(book: MarketBook) -> dict[str, ImportedQuote]:
             session_date=session,
             close=quote.price,
             change_pct=quote.change_pct,
+            currency=quote.currency or "USD",
         )
         for quote in book.quotes.values()
     }
@@ -972,6 +1305,7 @@ def _with_company_names(
             sma_200=quote.sma_200,
             rsi_14=quote.rsi_14,
             change_pct=quote.change_pct,
+            currency=quote.currency,
         )
     return named
 

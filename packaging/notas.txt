@@ -1,26 +1,30 @@
-Instaladores de WarrenIA 0.5.3. El repositorio es privado, así que esta release solo la ven quienes tienen acceso.
+Instaladores de WarrenIA 0.6.0. El proyecto es público.
 
 Al abrir la aplicación, si hay una versión más nueva, propone instalarla y vuelve a abrirse sola. En Linux elige el AppImage de la arquitectura de la máquina; en Windows, el instalador x64 o arm64.
 
 ## Novedades
-- En Windows, la actualización abre el instalador descargado y vuelve a arrancar la aplicación. Ya no aparece el aviso de que no se encuentra el archivo `\`.
+- La simulación acepta un ISIN de ETC o fondo y lo convierte en la cotización de la divisa elegida. El oro IE00B4ND3602 en euros queda en EGLN.L.
+- Cada compra guarda su divisa (USD, EUR o GBP). El resultado y los precios se muestran en esa moneda, sin mezclarlas.
+- Importe de la compra pide títulos y precio. Cada posición se puede modificar o borrar.
+- Configuración exporta e importa la simulación.
+- Al añadir una compra, la tarjeta conserva el precio y el histórico hasta que llega la cotización en vivo.
 
 ## Windows x64
-Ejecuta WarrenIA-Setup-0.5.3-windows-x64.exe. El asistente, en español, instala la aplicación para el usuario actual y crea el acceso en el escritorio y el menú Inicio.
+Ejecuta WarrenIA-Setup-0.6.0-windows-x64.exe. El asistente, en español, instala la aplicación para el usuario actual y crea el acceso en el escritorio y el menú Inicio.
 
 ## Windows arm64
-Ejecuta WarrenIA-Setup-0.5.3-windows-arm64.exe en un Windows ARM. La instalación es la misma que en x64.
+Ejecuta WarrenIA-Setup-0.6.0-windows-arm64.exe en un Windows ARM. La instalación es la misma que en x64.
 
 ## Linux x64
 Haz ejecutable el AppImage y ábrelo:
 
-chmod +x WarrenIA-0.5.3-x86_64.AppImage
-./WarrenIA-0.5.3-x86_64.AppImage
+chmod +x WarrenIA-0.6.0-x86_64.AppImage
+./WarrenIA-0.6.0-x86_64.AppImage
 
 ## Linux arm64
 Haz ejecutable el AppImage y ábrelo:
 
-chmod +x WarrenIA-0.5.3-aarch64.AppImage
-./WarrenIA-0.5.3-aarch64.AppImage
+chmod +x WarrenIA-0.6.0-aarch64.AppImage
+./WarrenIA-0.6.0-aarch64.AppImage
 
-La caché, la simulación y las exportaciones se guardan en el perfil del usuario. La búsqueda de actualizaciones usa la sesión de gh o un token de lectura del repositorio en el archivo github_token de esa carpeta.
+La caché, la simulación y las exportaciones se guardan en el perfil del usuario.
