@@ -1,3 +1,3 @@
 """WarrenIA: screener de cierre para Dow Jones y Nasdaq."""
 
-__version__ = "0.6.0"
+__version__ = "0.6.1"
