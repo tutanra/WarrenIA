@@ -25,6 +25,8 @@ ArchitecturesAllowed={#MyAppArch}
 ArchitecturesInstallIn64BitMode={#MyAppArch}
 UninstallDisplayName=WarrenIA
 SetupIconFile=warrenia.ico
+CloseApplications=force
+CloseApplicationsFilter=*.*
 
 [Languages]
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"

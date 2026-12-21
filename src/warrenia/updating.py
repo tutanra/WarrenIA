@@ -155,13 +155,29 @@ def windows_update_script(installer: Path, program: Path) -> tuple[Path, str]:
 
     No se puede meter `start ""` en el argumento de `cmd /c`: Python escapa las
     comillas y Windows intenta abrir el archivo `\\`.
+
+    El instalador no puede sustituir `_polars_runtime.pyd` mientras WarrenIA
+    sigue en marcha: Windows deja ese módulo nativo bloqueado. Hay que esperar
+    a que el proceso termine, y cerrarlo si no sale solo.
     """
     script = installer.with_suffix(".cmd")
     text = "\r\n".join(
         (
             "@echo off",
+            "setlocal",
+            "set /a tries=0",
+            ":wait_app",
+            'tasklist /NH /FI "IMAGENAME eq WarrenIA.exe" | find /I "WarrenIA.exe" >nul',
+            "if errorlevel 1 goto app_closed",
+            "set /a tries+=1",
+            "if %tries% geq 20 goto force_close",
+            "timeout /t 1 /nobreak >nul",
+            "goto wait_app",
+            ":force_close",
+            "taskkill /F /IM WarrenIA.exe >nul 2>&1",
+            ":app_closed",
             "timeout /t 2 /nobreak >nul",
-            f'"{installer}" /VERYSILENT /NORESTART',
+            f'"{installer}" /VERYSILENT /NORESTART /CLOSEAPPLICATIONS',
             f'start "" "{program}"',
         )
     )

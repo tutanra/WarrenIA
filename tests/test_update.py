@@ -59,8 +59,12 @@ def test_windows_update_script_keeps_the_installer_path_intact() -> None:
     script, text = windows_update_script(installer, program)
     rendered = subprocess.list2cmdline(["cmd", "/c", str(script)])
     assert '\\"' not in rendered
-    assert f'"{installer}" /VERYSILENT /NORESTART' in text
+    assert 'tasklist /NH /FI "IMAGENAME eq WarrenIA.exe"' in text
+    assert "taskkill /F /IM WarrenIA.exe" in text
+    assert f'"{installer}" /VERYSILENT /NORESTART /CLOSEAPPLICATIONS' in text
     assert f'start "" "{program}"' in text
+    assert text.index("tasklist") < text.index(str(installer))
+    assert text.index(str(installer)) < text.index(f'start "" "{program}"')
 
 
 def test_token_prefers_the_environment_over_the_file() -> None:
