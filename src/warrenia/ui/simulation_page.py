@@ -43,7 +43,7 @@ from warrenia.simulation.candles import (
     range_allowed,
     range_change,
 )
-from warrenia.simulation.course import position_course
+from warrenia.simulation.course import closes_since_buy, position_course
 from warrenia.simulation.orders import parse_one_symbol, parse_orders
 from warrenia.simulation.portfolio import (
     Portfolio,
@@ -121,6 +121,32 @@ class _OverviewWorker(QThread):
         self.finished_ok.emit(self.token, loaded)
 
 
+class _HistoryWorker(QThread):
+    finished_ok = pyqtSignal(object)
+
+    def __init__(self, positions: list[tuple[str, datetime]]) -> None:
+        super().__init__()
+        self.positions = positions
+
+    def run(self) -> None:
+        courses: dict[str, list[float]] = {}
+        try:
+            from warrenia.simulation.market import store_missing_histories
+
+            store_missing_histories([symbol for symbol, _bought in self.positions])
+        except Exception:
+            pass
+        for symbol, bought_at in self.positions:
+            try:
+                frame, _note = load_candles(symbol, default_interval(bought_at), "actual", bought_at)
+            except Exception:
+                continue
+            if frame is None or getattr(frame, "empty", True):
+                continue
+            courses[symbol] = [float(value) for value in frame["close"].tolist()]
+        self.finished_ok.emit(courses)
+
+
 class _QuoteWorker(QThread):
     finished_ok = pyqtSignal(object)
     failed = pyqtSignal(str)
@@ -174,6 +200,8 @@ class SimulationPage(QWidget):
         self.portfolio = load_portfolio(portfolio_path())
         self._market_quotes: dict[str, ImportedQuote] = {}
         self._worker: _QuoteWorker | None = None
+        self._history_worker: _HistoryWorker | None = None
+        self._course_closes: dict[str, list[float]] = {}
         self._orders: list[tuple[str, float]] = []
         self._bought_at: datetime | None = None
         self._rows: list[Valuation] = []
@@ -479,6 +507,7 @@ class SimulationPage(QWidget):
         loaded = load_portfolio(path)
         self.portfolio = loaded
         save_portfolio(self.portfolio, portfolio_path())
+        self._course_closes = {}
         self._selected = None
         self._show(self.portfolio.valuate(self._market_quotes))
         count = len(loaded.positions)
@@ -570,6 +599,7 @@ class SimulationPage(QWidget):
         self._rebuild_cards()
         self._paint_summary(rows)
         self._paint_detail()
+        self._ensure_histories()
 
     def refresh_theme(self) -> None:
         self.detail_chart.apply_scale()
@@ -681,11 +711,43 @@ class SimulationPage(QWidget):
         if answer != QMessageBox.StandardButton.Ok:
             return
         self.portfolio.remove(symbol)
+        self._course_closes.pop(symbol, None)
         save_portfolio(self.portfolio, portfolio_path())
         if self._selected == symbol:
             self._selected = None
         self._show(self.portfolio.valuate(self._market_quotes))
         self.note.setText(f"{symbol} eliminado.")
+
+    def _series_for(self, row: Valuation) -> list[float]:
+        closes = self._course_closes.get(row.symbol)
+        if not closes or len(closes) < 2:
+            frame = HistoryCache(cache_dir()).read(row.symbol)
+            closes = closes_since_buy(frame, row.buy_session)
+        return position_course(closes, row.buy_price, row.current_price)
+
+    def _ensure_histories(self) -> None:
+        if self._history_worker is not None and self._history_worker.isRunning():
+            return
+        from warrenia.simulation.market import symbols_missing_history
+
+        missing = symbols_missing_history(list(self.portfolio.positions))
+        pending = [
+            (symbol, position.buy_at)
+            for symbol, position in self.portfolio.positions.items()
+            if symbol not in self._course_closes or symbol in missing
+        ]
+        if not pending:
+            return
+        self._history_worker = _HistoryWorker(pending)
+        self._history_worker.finished_ok.connect(self._on_histories)
+        self._history_worker.start()
+
+    def _on_histories(self, courses: object) -> None:
+        if isinstance(courses, dict):
+            for symbol, closes in courses.items():
+                if isinstance(closes, list) and closes:
+                    self._course_closes[str(symbol)] = [float(value) for value in closes]
+        self._rebuild_cards()
 
     def _rebuild_cards(self) -> None:
         while self.board_layout.count():
@@ -700,7 +762,7 @@ class SimulationPage(QWidget):
             self.board_layout.setRowStretch(row, 0)
         columns = 3
         for index, row in enumerate(self._rows):
-            card = _CourseCard(row, _series_for(row))
+            card = _CourseCard(row, self._series_for(row))
             card.clicked.connect(self._select)
             card.edit_requested.connect(self._edit_position)
             card.delete_requested.connect(self._delete_position)
@@ -932,19 +994,6 @@ def _signed(value: float | None, suffix: str = "") -> str:
     if value is None:
         return "—"
     return f"{value:+,.2f}{suffix}"
-
-
-def _series_for(row: Valuation) -> list[float]:
-    frame = HistoryCache(cache_dir()).read(row.symbol)
-    closes: list[float] = []
-    if frame is not None and not frame.empty:
-        try:
-            since_buy = frame[frame.index.date >= row.buy_session]
-        except (AttributeError, TypeError):
-            since_buy = frame
-        chosen = since_buy if len(since_buy) >= 2 else frame.tail(40)
-        closes = [float(value) for value in chosen["close"].tolist()]
-    return position_course(closes, row.buy_price, row.current_price)
 
 
 class _OverviewSlot(QFrame):

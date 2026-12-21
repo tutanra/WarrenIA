@@ -8,7 +8,7 @@ import pandas as pd
 import yfinance as yf
 
 from warrenia.data.yahoo import HistoryCache, download_batch, split_download
-from warrenia.domain.calendar import NY, as_ny, trim_to_last_close
+from warrenia.domain.calendar import NY, as_ny, expected_last_session, trim_to_last_close
 from warrenia.indicators.ta import sma, wilder_rsi
 from warrenia.paths import cache_dir
 from warrenia.simulation.isin import Listing, resolve_order_symbol
@@ -127,6 +127,30 @@ def _store_history(frames: dict[str, pd.DataFrame]) -> None:
             cache.write(symbol, frame)
         except (OSError, ValueError, KeyError):
             continue
+
+
+def history_is_current(frame: pd.DataFrame | None, now: datetime | None = None) -> bool:
+    """Hay recorrido guardado y no se ha quedado varios días atrás."""
+    if frame is None or frame.empty:
+        return False
+    last = pd.Timestamp(frame.index[-1]).date()
+    return (expected_last_session(now) - last).days <= 3
+
+
+def symbols_missing_history(symbols: list[str], now: datetime | None = None) -> list[str]:
+    cache = HistoryCache(cache_dir())
+    missing: list[str] = []
+    for symbol in symbols:
+        if not history_is_current(cache.read(symbol), now):
+            missing.append(symbol)
+    return missing
+
+
+def store_missing_histories(symbols: list[str], now: datetime | None = None) -> None:
+    """Descarga el diario de las compras que aún no tienen recorrido en caché."""
+    missing = symbols_missing_history(symbols, now)
+    if missing:
+        _store_history(download_batch(missing))
 
 
 def cached_closes(

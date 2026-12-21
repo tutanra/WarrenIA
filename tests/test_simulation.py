@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from warrenia.domain.calendar import NY
-from warrenia.simulation.course import position_course
+from warrenia.simulation.course import closes_since_buy, position_course, sample_course
 from warrenia.simulation.market import quotes_as_of
 from warrenia.simulation.orders import parse_one_symbol, parse_orders
 from warrenia.simulation.portfolio import Portfolio, load_portfolio, save_portfolio
@@ -20,8 +20,20 @@ def test_position_course_appends_the_live_price_and_keeps_the_recent_path() -> N
     course = position_course([10, 11, 12], buy_price=10, current=12.4, limit=60)
     assert course == [10, 11, 12, 12.4]
     trimmed = position_course([1, 2, 3, 4], buy_price=1, current=4, limit=2)
-    assert trimmed == [3, 4]
+    assert trimmed == [1, 4]
+    assert sample_course([1, 2, 3, 4, 5], 3) == [1, 3, 5]
     assert position_course([], buy_price=20, current=18) == [20, 18]
+
+
+def test_closes_since_buy_keeps_the_path_after_the_purchase() -> None:
+    frame = _bars(
+        ["2026-12-04", "2026-12-07", "2026-12-08", "2026-12-09"],
+        [10.0, 11.0, 10.5, 12.0],
+    )
+    assert closes_since_buy(frame, date(2026, 12, 7)) == [11.0, 10.5, 12.0]
+    assert closes_since_buy(None, date(2026, 12, 7)) == []
+    short = _bars(["2026-12-09"], [12.0])
+    assert closes_since_buy(short, date(2026, 12, 9)) == [12.0]
 
 
 def test_price_before_the_close_uses_the_previous_session() -> None:

@@ -8,7 +8,14 @@ from datetime import date, datetime
 import pandas as pd
 
 from warrenia.simulation.isin import Listing, choose_listing, is_isin, listings_from_figi, readable_name
-from warrenia.simulation.market import _store_history, cached_closes, prepare_purchase, prepare_stated_purchase
+from warrenia.simulation.market import (
+    _store_history,
+    cached_closes,
+    prepare_purchase,
+    prepare_stated_purchase,
+    store_missing_histories,
+    symbols_missing_history,
+)
 from warrenia.simulation.portfolio import Portfolio, load_portfolio, save_portfolio, summarize_results
 from warrenia.simulation.sheet import ImportedQuote
 
@@ -166,6 +173,38 @@ def test_gold_bought_without_currency_becomes_the_euro_listing(tmp_path) -> None
     saved = json.loads(path.read_text(encoding="utf-8"))
     assert saved["positions"][0]["symbol"] == "EGLN.L"
     assert saved["positions"][0]["currency"] == "EUR"
+
+
+def test_missing_history_is_downloaded_for_the_course(tmp_path, monkeypatch) -> None:
+    from datetime import datetime, timedelta
+
+    from warrenia.domain.calendar import NY, expected_last_session
+
+    monkeypatch.setattr("warrenia.simulation.market.cache_dir", lambda: tmp_path)
+    last = expected_last_session()
+    sessions = [last - timedelta(days=offset) for offset in (2, 1, 0)]
+    frame = pd.DataFrame(
+        {
+            "open": [70.0, 71.0, 69.5],
+            "high": [72.0, 73.0, 70.0],
+            "low": [69.0, 70.0, 68.0],
+            "close": [71.0, 71.5, 69.0],
+            "volume": [10.0, 12.0, 11.0],
+        },
+        index=pd.to_datetime(sessions),
+    )
+    now = datetime(last.year, last.month, last.day, 17, 0, tzinfo=NY)
+
+    def fake_download(symbols):
+        assert symbols == ["EGLN.L"]
+        return {"EGLN.L": frame}
+
+    monkeypatch.setattr("warrenia.simulation.market.download_batch", fake_download)
+    assert symbols_missing_history(["EGLN.L"], now) == ["EGLN.L"]
+    store_missing_histories(["EGLN.L"], now)
+    assert symbols_missing_history(["EGLN.L"], now) == []
+    latest = cached_closes(["EGLN.L"])
+    assert latest["EGLN.L"].close == 69.0
 
 
 def test_stored_history_prices_the_new_position(tmp_path, monkeypatch) -> None:
