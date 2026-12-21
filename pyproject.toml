@@ -1,6 +1,6 @@
 [project]
 name = "warrenia"
-version = "0.6.1"
+version = "0.6.2"
 description = "Utilidad para exportar el screener de cierre de Dow Jones y Nasdaq"
 readme = "README.md"
 requires-python = ">=3.11"

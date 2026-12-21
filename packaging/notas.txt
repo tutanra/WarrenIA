@@ -1,26 +1,26 @@
-Instaladores de WarrenIA 0.6.1. El proyecto es público.
+Instaladores de WarrenIA 0.6.2. El proyecto es público.
 
 Al abrir la aplicación, si hay una versión más nueva, propone instalarla y vuelve a abrirse sola. En Linux elige el AppImage de la arquitectura de la máquina; en Windows, el instalador x64 o arm64.
 
 ## Novedades
-- Las miniaturas de la simulación muestran el recorrido de cada compra. Ya no quedan como una recta entre el precio de compra y el actual.
+- La actualización de Windows espera a que WarrenIA se cierre y sustituye los archivos que antes quedaban bloqueados, como el runtime de Polars.
 
 ## Windows x64
-Ejecuta WarrenIA-Setup-0.6.1-windows-x64.exe. El asistente, en español, instala la aplicación para el usuario actual y crea el acceso en el escritorio y el menú Inicio.
+Ejecuta WarrenIA-Setup-0.6.2-windows-x64.exe. El asistente, en español, instala la aplicación para el usuario actual y crea el acceso en el escritorio y el menú Inicio.
 
 ## Windows arm64
-Ejecuta WarrenIA-Setup-0.6.1-windows-arm64.exe en un Windows ARM. La instalación es la misma que en x64.
+Ejecuta WarrenIA-Setup-0.6.2-windows-arm64.exe en un Windows ARM. La instalación es la misma que en x64.
 
 ## Linux x64
 Haz ejecutable el AppImage y ábrelo:
 
-chmod +x WarrenIA-0.6.1-x86_64.AppImage
-./WarrenIA-0.6.1-x86_64.AppImage
+chmod +x WarrenIA-0.6.2-x86_64.AppImage
+./WarrenIA-0.6.2-x86_64.AppImage
 
 ## Linux arm64
 Haz ejecutable el AppImage y ábrelo:
 
-chmod +x WarrenIA-0.6.1-aarch64.AppImage
-./WarrenIA-0.6.1-aarch64.AppImage
+chmod +x WarrenIA-0.6.2-aarch64.AppImage
+./WarrenIA-0.6.2-aarch64.AppImage
 
 La caché, la simulación y las exportaciones se guardan en el perfil del usuario.
